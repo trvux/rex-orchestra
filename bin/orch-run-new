@@ -1,6 +1,6 @@
 #!/bin/zsh
 # orch-run-new <project-dir> <job title...> -> prints the run dir.
-# Creates run dir, run branch orch/<slug> + worktree wt-main, CURRENT pointer. No new Rex session:
+# Creates run dir, run branch orch/<slug> + worktree wt-main, CURRENT.<session id> pointer. No new Rex session:
 # the run uses the orchestrator's session (ORCH_SESSION, else the session holding $REX_BLOCK); its
 # tab is made by the first orch-worker-start.
 source ${0:A:h}/_orch-common
@@ -41,6 +41,6 @@ print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost
   print -r -- "BRANCH=$branch"
   print -r -- "BASE=$base"
 } > $run/run.env
-print -r -- $run > $root/CURRENT
+print -r -- $run > $root/CURRENT.${sid#session:}   # pointer per orchestrator session
 orch_log $run "tạo lần chạy $slug cho ${project:t} (base ${base[1,7]})"
 print -r -- $run

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # orch-layout [orchestrator-block]: right column beside the Orchestrator pane:
-# map-usm (top) and map-mech (bottom), both following <runs>/CURRENT. Idempotent.
+# map-usm (top) and map-mech (bottom), both following <runs>/CURRENT.<id> of the session that holds the orchestrator pane. Idempotent.
 source ${0:A:h}/_orch-common
 orch=${1:-$REX_BLOCK}
 [[ $orch == block:* ]] || orch_die "orch-layout: need an orchestrator block (arg or REX_BLOCK)"
@@ -10,11 +10,14 @@ if [[ ! -x $bin || -n $(find $src -name '*.go' -newer $bin -print -quit) ]]; the
   (cd $src && go build -o orchmap .) || orch_die "orch-layout: go build failed"
 fi
 root=$(orch_runs_root); mkdir -p $root
+sid=$(rex window ls -s $orch --json 2>/dev/null | jq -r '.session_id // empty' 2>/dev/null)
+[[ $sid == session:* ]] || orch_die "orch-layout: cannot find the session of $orch"
+cur=$root/CURRENT.${sid#session:}
 sflag=(-s $orch)   # Rex resolves a block id to the session that holds it
 old=(${(f)"$(rex block ls $sflag --json | jq -r '.blocks[] | select(.label=="map-usm" or .label=="map-mech") | .block_id')"})
 (( $#old )) && rex block close $sflag ${old[@]} >/dev/null 2>&1
 usm=$(rex run $sflag -b $orch --split=right --ratio 55 --focus=false --json --label map-usm \
-  -- $bin view --mode usm --follow $root/CURRENT | jq -r '.block_ids[0]') || orch_die "orch-layout: rex run failed"
+  -- $bin view --mode usm --follow $cur | jq -r '.block_ids[0]') || orch_die "orch-layout: rex run failed"
 rex run $sflag -b $usm --split=below --ratio 40 --focus=false --json --label map-mech \
-  -- $bin view --mode mech --follow $root/CURRENT >/dev/null || orch_die "orch-layout: rex run failed"
+  -- $bin view --mode mech --follow $cur >/dev/null || orch_die "orch-layout: rex run failed"
 print -r -- "map-usm và map-mech đã dựng cạnh $orch"

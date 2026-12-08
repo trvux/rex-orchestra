@@ -38,4 +38,13 @@ out=$(orch-cleanup)
 assert_eq $'REMOVED\t'"$leg" "$out" "legacy run removed"
 assert_eq 0 "$(rex ls --json | jq --arg s $jsid '[.sessions[] | select(.session_id==$s)] | length')" "legacy job session killed"
 assert_eq 1 "$(rex ls --json | jq --arg s $ORCH_SESSION '[.sessions[] | select(.session_id==$s)] | length')" "orchestrator session still alive"
+# a run pointed to by ANY CURRENT.* is not removed, even when old
+osj2=$(rex new orchtest-orch2 --json --cwd /tmp); sidB=$(print -r -- $osj2 | jq -r .session_id)
+rA=$(orch-run-new $repo "orchtest cur a")
+rB=$(ORCH_SESSION=$sidB REX_BLOCK=$(print -r -- $osj2 | jq -r '.initial_windows[0].block_ids[0]') $BIN/orch-run-new $repo "orchtest cur b")
+rC=$(orch-run-new $repo "orchtest cur c")   # replaces rA as the pointer of session 1
+find $rA $rB $rC -exec touch -h -t $ago {} + 2>/dev/null
+out=$(orch-cleanup)
+assert_eq $'REMOVED\t'"$rA" "$out" "only the run no pointer refers to is removed"
+[[ -e $rB && -e $rC ]]; assert_eq 0 $? "pointed runs of both sessions kept"
 finish

@@ -18,7 +18,8 @@ repo=$(mk_repo)
 run=$(orch-run-new $repo "orchtest Làm Auth"); code=$?
 assert_eq 0 $code "exit 0"
 assert_contains "$run" "/repo-$(date +%F)-orchtest-lam-auth" "run dir name"
-assert_eq "$run" "$(cat $ORCH_RUNS/CURRENT)" "CURRENT"
+assert_eq "$run" "$(cat $ORCH_RUNS/CURRENT.${ORCH_SESSION#session:})" "CURRENT.<session id>"
+[[ ! -e $ORCH_RUNS/CURRENT ]]; assert_eq 0 $? "no shared CURRENT"
 assert_eq $ORCH_SESSION "$(orch_env_get $run SESSION)" "SESSION = orchestrator session"
 assert_eq $REX_BLOCK "$(orch_env_get $run ORCH_BLOCK)" "ORCH_BLOCK"
 assert_eq "" "$(orch_env_get $run SHELL_BLOCK)" "no SHELL_BLOCK"
@@ -51,4 +52,12 @@ env -u ORCH_SESSION -u REX_BLOCK $BIN/orch-run-new $repo "orchtest nosession" >/
 assert_eq 1 $? "no session -> 1"
 assert_eq $n_before "$(ls $ORCH_RUNS | wc -l)" "no session creates nothing"
 assert_eq $ns0 "$(nsess)" "still no new session"
+# two orchestrator sessions -> two separate pointers
+osj2=$(rex new orchtest-orch2 --json --cwd /tmp)
+sidB=$(print -r -- $osj2 | jq -r .session_id)
+runA2=$(orch-run-new $repo "orchtest ptr one")
+runB=$(ORCH_SESSION=$sidB REX_BLOCK=$(print -r -- $osj2 | jq -r '.initial_windows[0].block_ids[0]') $BIN/orch-run-new $repo "orchtest ptr two")
+assert_eq $runA2 "$(cat $ORCH_RUNS/CURRENT.${ORCH_SESSION#session:})" "session 1 pointer"
+assert_eq $runB "$(cat $ORCH_RUNS/CURRENT.${sidB#session:})" "session 2 pointer"
+assert_eq 2 "$(ls $ORCH_RUNS | grep -c '^CURRENT\.')" "two pointer files"
 finish
