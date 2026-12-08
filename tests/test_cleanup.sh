@@ -69,6 +69,40 @@ assert_eq $nsb "$(rex ls --json | jq '[.sessions[] | select(.label|startswith("o
 rm -f $ORCH_RUNS/CURRENT
 out=$(orch-cleanup)
 assert_eq $'REMOVED\t'"$rL" "$out" "without the legacy file rL is removed"
+# d3: close a tab only while rex shows that id AND the label we gave it
+mk_old_run() { # name -> run with one read-only worker started (so it has a tab), aged 10 days
+  local r; r=$(orch-run-new $repo "orchtest $1"); print "OWNS: -" > $r/brief-A.md
+  orch-worker-start $r A r 0 0 0 0 >/dev/null 2>&1
+  print -r -- $r
+}
+rGone=$(mk_old_run tabgone); rRen=$(mk_old_run tabrenamed); rOk=$(mk_old_run tabok)
+wGone=$(orch_env_get $rGone WINDOW); wRen=$(orch_env_get $rRen WINDOW); wOk=$(orch_env_get $rOk WINDOW)
+wait_for $rGone/events.tsv $'A\tfinished' 15; wait_for $rRen/events.tsv $'A\tfinished' 15; wait_for $rOk/events.tsv $'A\tfinished' 15
+sNow=$(orch_env_get $rOk SESSION)
+rex window close -s $sNow $wGone >/dev/null 2>&1                    # the user already closed this tab
+rex window rename -s $sNow $wRen "việc của tôi" >/dev/null 2>&1      # the user renamed this one
+nwBefore=$(rex window ls -s $sNow --json | jq '.windows | length')
+find $rGone $rRen $rOk -exec touch -h -t $ago {} + 2>/dev/null
+rm -f $ORCH_RUNS/CURRENT.*
+err=$(orch-cleanup 2>&1 >/dev/null)
+[[ ! -e $rGone && ! -e $rRen && ! -e $rOk ]]; assert_eq 0 $? "all three run dirs removed"
+assert_contains "$err" "not closing $wGone" "closed tab: one warning"
+assert_contains "$err" "not found" "closed tab: says not found"
+assert_contains "$err" "not closing $wRen" "renamed tab: one warning"
+assert_contains "$err" "việc của tôi" "renamed tab: names the label"
+assert_not_contains "$err" "not closing $wOk" "matching tab: closed silently"
+assert_eq "việc của tôi" "$(rex window ls -s $sNow --json | jq -r --arg w $wRen '.windows[] | select(.window_id==$w) | .label')" "renamed tab NOT closed"
+assert_eq "" "$(rex window ls -s $sNow --json | jq -r --arg w $wOk '.windows[]? | select(.window_id==$w) | .label')" "matching tab closed"
+assert_eq $((nwBefore-1)) "$(rex window ls -s $sNow --json | jq '.windows | length')" "exactly one tab closed"
+# group tabs: label is the group name recorded at creation
+rGrp=$(orch-run-new $repo "orchtest grp"); print "OWNS: -" > $rGrp/brief-A.md
+orch-worker-start --group "việc X" $rGrp A r 0 0 0 0 >/dev/null 2>&1
+assert_eq "việc X" "$(orch_env_get $rGrp GROUPNAME.viec-x)" "group label recorded"
+wG=$(orch_env_get $rGrp WINDOW.viec-x)
+wait_for $rGrp/events.tsv $'A\tfinished' 15
+find $rGrp -exec touch -h -t $ago {} + 2>/dev/null; rm -f $ORCH_RUNS/CURRENT.*
+orch-cleanup >/dev/null 2>&1
+assert_eq "" "$(rex window ls -s $sNow --json | jq -r --arg w $wG '.windows[]? | select(.window_id==$w) | .label')" "group tab closed when label matches"
 # every orchtest session this test made (orch, orch2, legacy) is killed now
 rex_kill_orchtest
 assert_eq 0 "$(rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length')" "no orchtest session left"

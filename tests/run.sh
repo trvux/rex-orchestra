@@ -3,6 +3,8 @@
 cd ${0:A:h:h}
 fail=0
 # windows of every session that is NOT orchtest*: the suite must not touch them (a leaked tab is not a leaked session)
+# Known limit: this compares ALL windows of every non-orchtest session, so a tab the user opens or closes by hand
+# while the suite runs makes it FAIL spuriously. Accepted: a false alarm is better than a silent leak.
 real_windows() {
   local ids id; ids=(${(f)"$(rex ls --json 2>/dev/null | jq -r '.sessions[] | select(.label|startswith("orchtest")|not) | .session_id')"})
   for id in $ids; do print -r -- "$id $(rex window ls -s $id --json 2>/dev/null | jq -r '[.windows[].window_id] | sort | join(",")')"; done | sort
