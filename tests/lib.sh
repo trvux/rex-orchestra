@@ -29,7 +29,9 @@ rex_kill_orchtest() {
   (( ${#ids} )) && rex session kill ${ids[@]} >/dev/null 2>&1
   return 0
 }
-rex_cleanup_trap() { trap rex_kill_orchtest EXIT; }
+# zsh: an EXIT trap set inside a function fires when the function returns, so set it here.
+trap rex_kill_orchtest EXIT
+rex_cleanup_trap() { :; }
 wait_for() { # file pattern [timeout_s] -> 0 when grep finds pattern
   local f=$1 p=$2 t=${3:-15} i=0
   while (( i < t*10 )); do grep -q -- "$p" "$f" 2>/dev/null && return 0; sleep 0.1; i=$((i+1)); done
