@@ -1,0 +1,11 @@
+#!/bin/zsh
+# orch-listen <run>: follow events.tsv from the start, print lines of this run's workers only.
+# Meant for the Monitor tool: one line per event, flushed. Never polls Rex.
+source ${0:A:h}/_orch-common
+run=${1:A}
+[[ -f $run/events.tsv ]] || orch_die "orch-listen: no $run/events.tsv"
+tail -n +1 -F $run/events.tsv 2>/dev/null | while IFS= read -r line; do
+  w=${line%%$'\t'*}
+  # re-read workers.tsv each line: workers started later are seen
+  awk -F'\t' -v w="$w" '$1==w{f=1} END{exit !f}' $run/workers.tsv && print -r -- $line
+done

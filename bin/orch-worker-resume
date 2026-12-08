@@ -1,0 +1,42 @@
+#!/bin/zsh
+# orch-worker-resume <run> <W> [--allow TOOL]... -- <message>
+# Continues W's last session in its pane. Without --allow it is a fix-up resume: at most 2 per
+# worker (then prints LIMIT<TAB>W, exit 3). With --allow it is a permission grant: not counted.
+source ${0:A:h}/_orch-common
+run=${1:A} W=$2; shift 2
+allow=()
+while (( $# )); do
+  case $1 in
+    --allow) allow+=(--allow $2); shift 2 ;;
+    --) shift; break ;;
+    *) orch_die "orch-worker-resume: unknown arg $1" ;;
+  esac
+done
+msg="$*"
+[[ -n $msg ]] || orch_die "orch-worker-resume: empty message"
+block=$(orch_worker_field $run $W 2)
+[[ $block == block:* ]] || orch_die "orch-worker-resume: $W has no pane"
+last=$(awk -F'\t' -v w=$W '$1==w{s=$2} END{print s}' $run/events.tsv)
+[[ $last == finished ]] || orch_die "orch-worker-resume: $W is still running"
+sid=$(awk -F'\t' -v w=$W '$1==w && $14!=""{s=$14} END{print s}' $run/metrics.tsv)
+[[ -n $sid ]] || orch_die "orch-worker-resume: no session id for $W"
+
+touch $run/resumes.tsv
+if (( ! $#allow )); then
+  fixes=$(awk -F'\t' -v w=$W '$1==w && $2=="fix"' $run/resumes.tsv | wc -l)
+  if (( fixes >= 2 )); then
+    print -r -- "LIMIT"$'\t'"$W"
+    orch_log $run "worker $W: hết 2 lần sửa, cần người dùng"
+    exit 3
+  fi
+  kind=fix
+else
+  kind=allow
+fi
+print -r -- "$W"$'\t'"$kind"$'\t'"${msg//$'\n'/ }" >> $run/resumes.tsv
+
+cmd="${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} --resume ${(q)sid} ${(@q)allow} -- ${(q)msg}"
+session=$(orch_env_get $run SESSION)
+rex send -s $session -b $block "$cmd" && rex send-key -s $session -b $block enter \
+  || orch_die "orch-worker-resume: rex send failed"
+orch_log $run "resume $W ($kind): ${msg[1,80]}"
