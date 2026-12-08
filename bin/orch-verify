@@ -1,0 +1,84 @@
+#!/bin/zsh
+# orch-verify <run> <W>: independent check of a finished worker (design §11).
+# Prints "<check>\tok|FAIL|skip\t<detail>" for: exit denials status commit scope protected check.
+# Exit 0 iff no FAIL; 2 on usage error. Never trusts the worker's own report alone.
+source ${0:A:h}/_orch-common
+(( $# == 2 )) || { print -u2 "usage: orch-verify <run> <W>"; exit 2; }
+run=${1:A} W=$2
+row=$(awk -F'\t' -v w=$W '$1==w' $run/workers.tsv 2>/dev/null)
+[[ -n $row ]] || { print -u2 "orch-verify: $W not in workers.tsv"; exit 2; }
+f=(${(ps:\t:)row})
+cwd=$f[9] wt=$f[10]
+brief=$run/brief-$W.md
+slug=$(orch_env_get $run SLUG) project=$(orch_env_get $run PROJECT)
+fails=0
+out() { print -r -- "$1"$'\t'"$2"$'\t'"$3"; [[ $2 == FAIL ]] && fails=$((fails+1)); return 0; }
+
+# 1 exit / 2 denials: from the last run of W
+n=$(awk -F'\t' -v w=$W '$1==w && $2=="finished"{n=$3} END{print n}' $run/events.tsv)
+res=""
+[[ -n $n ]] && res=$(jq -c 'select(.type=="result")' $run/$W.$n.jsonl 2>/dev/null | tail -1)
+mrow=$(awk -F'\t' -v w=$W '$1==w{r=$0} END{print r}' $run/metrics.tsv)
+subtype=$(print -r -- $mrow | cut -f5) code=$(print -r -- $mrow | cut -f6)
+if [[ -z $n ]]; then out exit FAIL "chưa chạy xong lần nào"
+elif [[ $subtype == success && $code == 0 ]]; then out exit ok "success"
+else out exit FAIL "$subtype exit=$code"; fi
+if [[ -z $res ]]; then out denials FAIL "không có dòng result"
+else
+  nd=$(print -r -- $res | jq '.permission_denials | length')
+  if (( nd == 0 )); then out denials ok 0
+  else out denials FAIL "$nd: $(print -r -- $res | jq -r '[.permission_denials[] | .tool_name + " " + ((.tool_input.command // .tool_input.file_path // "") | tostring | .[0:60])] | join("; ")')"; fi
+fi
+
+# 3 status: the worker's own claim must at least say done
+st=$(grep -m1 '^STATUS:' $run/result-$W.md 2>/dev/null | sed 's/^STATUS:[[:space:]]*//')
+[[ $st == done* ]] && out status ok done || out status FAIL "${st:-không có dòng STATUS}"
+
+# 4 commit / 5 scope / 6 protected: only for workers with their own worktree
+if [[ $wt == '-' ]]; then
+  out commit skip "không có worktree (chỉ đọc)"; out scope skip -; out protected skip -
+else
+  wbranch=orch/$slug/$W mbranch=$(orch_env_get $run BRANCH)
+  mb=$(git -C $project merge-base $mbranch $wbranch)
+  ncommits=$(git -C $project rev-list --count $mb..$wbranch)
+  dirty=$(git -C $wt status --porcelain)
+  if [[ -n $dirty ]]; then out commit FAIL "dirty: ${${(f)dirty}[1]}"
+  elif (( ncommits == 0 )); then out commit FAIL "không có commit mới trên $wbranch"
+  else out commit ok "$ncommits commit"; fi
+
+  changed=(${(f)"$(git -C $project diff --name-only $mb $wbranch)"})
+  owns=(${=$(orch_brief_field $brief OWNS)})
+  prot=(${=$(orch_brief_field $brief PROTECTED)})
+  matches() { # path, patterns...: dir/ = prefix, else exact
+    local p=$1; shift
+    for g in "$@"; do
+      if [[ $g == */ ]]; then [[ $p == ${g}* ]] && return 0
+      else [[ $p == $g ]] && return 0; fi
+    done
+    return 1
+  }
+  if (( ! $#owns )) || [[ $owns == '-' ]]; then
+    (( $#changed )) && out scope FAIL "brief thiếu OWNS mà đổi ${changed[1]}" || out scope ok "không đổi file"
+  else
+    bad=(); for p in $changed; do matches $p $owns || bad+=($p); done
+    (( $#bad )) && out scope FAIL "${(j: :)bad}" || out scope ok "${#changed} file trong OWNS"
+  fi
+  if (( $#prot )); then
+    bad=(); for p in $changed; do matches $p $prot && bad+=($p); done
+    (( $#bad )) && out protected FAIL "${(j: :)bad}" || out protected ok "$prot"
+  else
+    out protected ok "brief không có PROTECTED"
+  fi
+fi
+
+# 7 check: run the brief's CHECK ourselves, in the worker's cwd
+check=$(orch_brief_field $brief CHECK)
+if [[ -z $check ]]; then out check FAIL "brief thiếu CHECK"
+else
+  log=$run/$W.check.log
+  (cd $cwd && timeout 300 zsh -c "$check") > $log 2>&1
+  c=$?
+  (( c == 0 )) && out check ok "$check" || out check FAIL "exit=$c ($check), xem ${log:t}"
+fi
+orch_log $run "verify $W: $([[ $fails == 0 ]] && print đạt || print "$fails lỗi")"
+(( fails == 0 ))
