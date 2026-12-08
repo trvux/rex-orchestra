@@ -7,8 +7,8 @@ run=${1:A} W=$2; shift 2
 resume="" allow=()
 while (( $# )); do
   case $1 in
-    --resume) resume=$2; shift 2 ;;
-    --allow) allow+=($2); shift 2 ;;
+    --resume|--allow) (( $# >= 2 )) || orch_die "orch-worker-exec: $1 needs a value"
+      [[ $1 == --resume ]] && resume=$2 || allow+=($2); shift 2 ;;
     --) shift; break ;;
     *) orch_die "orch-worker-exec: unknown arg $1" ;;
   esac
@@ -17,8 +17,8 @@ prompt="$*"
 [[ -n $prompt ]] || orch_die "orch-worker-exec: empty prompt"
 row=$(awk -F'\t' -v w=$W '$1==w' $run/workers.tsv)
 [[ -n $row ]] || orch_die "orch-worker-exec: $W not in workers.tsv"
-f=(${(ps:\t:)row})
-model=$f[4] effort=$f[5] perm=$f[6] turns=$f[7] budget=$f[8] cwd=$f[9]
+fld() { orch_worker_field $run $W $1; }   # awk keeps empty columns
+model=$(fld 4) effort=$(fld 5) perm=$(fld 6) turns=$(fld 7) budget=$(fld 8) cwd=$(fld 9)
 
 n=$(( $(awk -F'\t' -v w=$W '$1==w && $2=="started"' $run/events.tsv | wc -l) + 1 ))
 log=$run/$W.$n.jsonl

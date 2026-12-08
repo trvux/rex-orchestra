@@ -6,6 +6,7 @@ source ${0:A:h}/_orch-common
 (( $# == 7 )) || orch_die "usage: orch-worker-start <run> <W> <role> C1 C2 C3 C4"
 run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
+[[ -n $role ]] || orch_die "orch-worker-start: empty role"
 [[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
 awk -F'\t' -v w=$W '$1==w{f=1} END{exit !f}' $run/workers.tsv && orch_die "orch-worker-start: $W already started"
 score=$($ORCH_BIN/orch-score "$@") || exit 1
@@ -19,6 +20,7 @@ if (( $4 > 0 )); then
   git -C $project worktree add -q -b orch/$slug/$W $wt $branch || orch_die "orch-worker-start: worktree add failed"
 else
   wt=- cwd=$project
+  orch_project_state $project > $run/$W.pre   # verify checks a read-only worker changed nothing
 fi
 
 anchor=$(awk -F'\t' '$2 ~ /^block:/ {b=$2} END{print b}' $run/workers.tsv)

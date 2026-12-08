@@ -207,6 +207,8 @@ Worker thoát → `orch-verify <run> <W>` in từng dòng `<check>\tok|FAIL\t<ch
 
 Không chạy được dòng nào thì các dòng sau vẫn in, để một lần resume sửa được hết.
 
+Chi tiết sau review #2: diff dùng `--no-renames` (đổi tên file PROTECTED vẫn bị bắt) và tên file không-ASCII giữ nguyên. Worker chỉ đọc (hậu quả 0) chạy thẳng trên checkout của người dùng, nên lúc mở worker ghi dấu vân tay checkout (HEAD + status + diff); verify so lại, khác → `commit FAIL`. Lần chạy cuối của worker còn `started` → `exit FAIL` (không dùng kết quả cũ).
+
 **Số liệu:** wrapper ghi `metrics.tsv` mỗi lần worker chạy (kể cả resume): `W  lần  model  effort  subtype  exit  num_turns  duration_ms  cost_usd  input_tokens  output_tokens  cache_read  cache_create  session_id`. Đây là chỗ người dùng đo worker; token Orchestrator đo từ jsonl phiên của nó (ngoài lõi).
 - Thứ tự mở worker khi có phụ thuộc `<id>`.
 - TUI: thư viện Go Bubble Tea + Lip Gloss; nghe file đổi bằng cách tuỳ chọn.

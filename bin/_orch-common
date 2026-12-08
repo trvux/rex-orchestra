@@ -20,6 +20,12 @@ orch_brief_field() {
 # cols: 1 W 2 block 3 role 4 model 5 effort 6 perm 7 turns 8 budget 9 cwd 10 wt 11 C4
 orch_worker_field() { awk -F'\t' -v w="$2" -v c="$3" '$1==w{v=$c} END{print v}' "$1/workers.tsv"; }
 
+# orch_project_state <project>: fingerprint of the checkout (HEAD, status, diff) to catch
+# a read-only worker that changed the user's files.
+orch_project_state() {
+  { git -C "$1" rev-parse HEAD; git -C "$1" status --porcelain -uall; git -C "$1" diff HEAD; } 2>/dev/null | shasum | cut -c1-40
+}
+
 orch_log() { print -r -- "- $(date +%H:%M) $2" >> "$1/log.md"; }
 
 orch_die() { print -u2 -r -- "$*"; exit 1; }

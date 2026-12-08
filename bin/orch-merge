@@ -2,6 +2,7 @@
 # orch-merge <run> <W>: merge W's branch into the run branch (in wt-main), sequentially.
 # Then re-run CHECK of every worker merged so far; if any breaks, undo this merge.
 #   MERGED<TAB>W (0) · SKIP<TAB>W (0, read-only) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
+#   FAILED<TAB>W<TAB>reason (5: merge refused for another reason, e.g. untracked file in the way)
 source ${0:A:h}/_orch-common
 (( $# == 2 )) || orch_die "usage: orch-merge <run> <W>"
 run=${1:A} W=$2
@@ -15,11 +16,18 @@ grep -qx -- $W $run/merged.txt && orch_die "orch-merge: $W already merged"
 
 before=$(git -C $main rev-parse HEAD)
 if ! git -C $main merge -q --no-ff -m "orch: merge $W" orch/$slug/$W >/dev/null 2>&1; then
-  files=(${(f)"$(git -C $main diff --name-only --diff-filter=U)"})
-  git -C $main merge --abort 2>/dev/null || git -C $main reset -q --hard $before
-  print -r -- "CONFLICT"$'\t'"$W"$'\t'"${(j: :)files}"
-  orch_log $run "merge $W: CONFLICT ở ${(j: :)files}, cần người dùng"
-  exit 2
+  files=(${(0)"$(git -C $main -c core.quotePath=false diff --name-only -z --diff-filter=U)"})
+  if (( $#files )); then
+    git -C $main merge --abort 2>/dev/null || git -C $main reset -q --hard $before
+    print -r -- "CONFLICT"$'\t'"$W"$'\t'"${(j: :)files}"
+    orch_log $run "merge $W: CONFLICT ở ${(j: :)files}, cần người dùng"
+    exit 2
+  fi
+  why=$(git -C $main merge --no-ff --no-commit orch/$slug/$W 2>&1 | grep -m1 -iE 'error|fatal|would be' )
+  git -C $main merge --abort 2>/dev/null; git -C $main reset -q --hard $before
+  print -r -- "FAILED"$'\t'"$W"$'\t'"${why:-merge failed}"
+  orch_log $run "merge $W: không merge được (${why:-?}), cần người dùng"
+  exit 5
 fi
 
 broke=()
@@ -28,6 +36,8 @@ for w in ${(f)"$(cat $run/merged.txt)"} $W; do
   [[ -z $check ]] && continue
   (cd $main && timeout 300 zsh -c "$check") > $run/merge-$W-check-$w.log 2>&1 || broke+=($w)
 done
+# CHECK may leave build output or touched files: wt-main must stay clean for the next merge
+git -C $main reset -q --hard HEAD && git -C $main clean -fdq
 if (( $#broke )); then
   git -C $main reset -q --hard $before
   print -r -- "BROKE"$'\t'"$W"$'\t'"${(j: :)broke}"

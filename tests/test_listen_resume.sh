@@ -10,7 +10,7 @@ run=$(orch-run-new $repo "orchtest resume")
 # --- listen: only workers of this run, from the start of the file, live
 print -r -- $'A\t-\tx' > $run/workers.tsv
 print -r -- $'A\tstarted\t1' >> $run/events.tsv
-orch-listen $run > $tmp/listen &
+$BIN/orch-listen $run > $tmp/listen &   # direct, so $! is the script itself
 lp=$!
 sleep 0.5
 print -r -- $'Z\tstarted\t1' >> $run/events.tsv
