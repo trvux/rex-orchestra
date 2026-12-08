@@ -15,6 +15,26 @@ model=$s[1] effort=$s[2] perm=$s[3] turns=$s[4] budget=$s[5]
 session=$(orch_env_get $run SESSION) project=$(orch_env_get $run PROJECT)
 slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)   # orch/<slug>/main
 
+# orch_block_alive <session> <block>: 0 alive, 1 gone, 2 cannot tell (rex error)
+orch_block_alive() {
+  local out; out=$(rex block ls -s $1 --json 2>/dev/null) || return 2
+  print -r -- $out | jq -e --arg b $2 '[.. | objects | select(.block_id? == $b)] | length > 0' >/dev/null
+}
+# anchor = last worker's block, else SHELL_BLOCK; the real pane may be gone, so check against rex
+anchor= cand=($(awk -F'\t' '$2 ~ /^block:/ {print $2}' $run/workers.tsv | tail -r) $(orch_env_get $run SHELL_BLOCK))
+for c in $cand; do
+  orch_block_alive $session $c; r=$?
+  (( r == 2 )) && orch_die "orch-worker-start: rex block ls failed for session $session"
+  (( r == 0 )) && { anchor=$c; break; }
+done
+if [[ -z $anchor ]]; then   # no live pane: open a fresh shell pane and make it the new SHELL_BLOCK
+  ajson=$(rex run -s $session --json --label anchor -c $project -- zsh -i) || orch_die "orch-worker-start: cannot open anchor pane in $session"
+  anchor=$(print -r -- $ajson | jq -r '.block_ids[0]')
+  [[ $anchor == block:* ]] || orch_die "orch-worker-start: anchor pane has no block id"
+  sed "s|^SHELL_BLOCK=.*|SHELL_BLOCK=$anchor|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
+  orch_log $run "pane gốc mất, mở pane anchor mới $anchor"
+fi
+
 if (( $4 > 0 )); then
   wt=$run/wt-$W cwd=$run/wt-$W
   git -C $project worktree add -q -b orch/$slug/$W $wt $branch || orch_die "orch-worker-start: worktree add failed"
@@ -23,8 +43,6 @@ else
   orch_project_state $project > $run/$W.pre   # verify checks a read-only worker changed nothing
 fi
 
-anchor=$(awk -F'\t' '$2 ~ /^block:/ {b=$2} END{print b}' $run/workers.tsv)
-[[ -n $anchor ]] || anchor=$(orch_env_get $run SHELL_BLOCK)
 print -r -- "$W"$'\t-\t'"$role"$'\t'"$model"$'\t'"$effort"$'\t'"$perm"$'\t'"$turns"$'\t'"$budget"$'\t'"$cwd"$'\t'"$wt"$'\t'"$4" >> $run/workers.tsv
 
 prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
@@ -32,9 +50,20 @@ prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo
 envs=()
 for v in ORCH_CLAUDE ORCH_RUNS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
 inner="${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} -- ${(q)prompt}; exec zsh -i"
+# rollback: remove only what this call created (row W, wt-W, branch orch/<slug>/W, W.pre)
+rollback() {
+  awk -F'\t' -v w=$W '$1!=w' $run/workers.tsv > $run/workers.tsv.tmp && mv $run/workers.tsv.tmp $run/workers.tsv
+  if (( $4 > 0 )); then
+    git -C $project worktree remove --force $wt 2>/dev/null
+    git -C $project branch -D orch/$slug/$W >/dev/null 2>&1
+  else
+    rm -f $run/$W.pre
+  fi
+}
 json=$(rex run -s $session -b $anchor --split=right --focus=false --json --label "$W-$role" -c $cwd \
-  -- env $envs zsh -c $inner) || orch_die "orch-worker-start: rex run failed"
-block=$(print -r -- $json | jq -r '.block_ids[0]')
+  -- env $envs zsh -c $inner)
+block=$(print -r -- $json | jq -r '.block_ids[0] // empty' 2>/dev/null)
+if [[ $block != block:* ]]; then rollback "$@"; orch_die "orch-worker-start: rex run failed; rolled back $W"; fi
 awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
   && mv $run/workers.tsv.tmp $run/workers.tsv
 orch_log $run "mở worker $W ($role): điểm $1/$2/$3/$4 → $model $effort $perm, tối đa $turns lượt \$$budget, cwd ${cwd:t} (claude -p --permission-mode $perm --permission-prompts none)"
