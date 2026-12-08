@@ -1,16 +1,25 @@
 #!/bin/zsh
-# orch-worker-start [--group <name>] <run> <W> <role> <C1> <C2> <C3> <C4>
+# orch-worker-start [--group <name>] [--size N] <run> <W> <role> <C1> <C2> <C3> <C4>
 # --group: workers of the same group share one tab named <name> (run.env WINDOW.<slug of name>=); without it the
 # tab is named by the run slug (run.env WINDOW=). A group is a tab of up to ~6 panes.
+# --size N (1-100, number of workers of the group, recorded as run.env SIZE.<slug> when the tab is created): panes are laid out
+# as an even grid of C=max(1,round(sqrt(N*1.5))) columns x R=ceil(N/C) rows (columns first, then rows) with computed --ratio.
+# Without --size (or in a tab made without it) panes alternate right/below as before.
 # Scores the worker, makes its worktree (C4>0), opens a labelled pane in the run's tab (tab created for the first worker) running
 # orch-worker-exec. Requires <run>/brief-<W>.md. Prints the block id.
 source ${0:A:h}/_orch-common
-group=
-if [[ $1 == --group ]]; then
-  (( $# >= 2 )) && [[ -n $2 ]] || orch_die "orch-worker-start: --group needs a name"
-  group=$2; shift 2
-fi
-(( $# == 7 )) || orch_die "usage: orch-worker-start [--group NAME] <run> <W> <role> C1 C2 C3 C4"
+zmodload zsh/mathfunc
+group= size=
+while [[ $1 == --group || $1 == --size ]]; do
+  if [[ $1 == --group ]]; then
+    (( $# >= 2 )) && [[ -n $2 ]] || orch_die "orch-worker-start: --group needs a name"
+    group=$2; shift 2
+  else
+    (( $# >= 2 )) && [[ $2 =~ '^[0-9]+$' ]] && (( 10#$2 >= 1 && 10#$2 <= 100 )) || orch_die "orch-worker-start: --size needs an integer 1-100"
+    size=$((10#$2)); shift 2
+  fi
+done
+(( $# == 7 )) || orch_die "usage: orch-worker-start [--group NAME] [--size N] <run> <W> <role> C1 C2 C3 C4"
 run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
 [[ -n $role ]] || orch_die "orch-worker-start: empty role"
@@ -58,7 +67,7 @@ fi
 
 print -r -- "$W"$'\t-\t'"$role"$'\t'"$model"$'\t'"$effort"$'\t'"$perm"$'\t'"$turns"$'\t'"$budget"$'\t'"$cwd"$'\t'"$wt"$'\t'"$4" >> $run/workers.tsv
 
-prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
+prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Không ghi Co-Authored-By (hay bất kỳ trailer đồng tác giả nào) vào commit. Không chạy lệnh ngoài phạm vi project. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
 # env the pane needs (tests point ORCH_CLAUDE at a fake); the Rex server does not inherit our env
 envs=()
 for v in ORCH_CLAUDE ORCH_RUNS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
@@ -73,10 +82,38 @@ rollback() {
     rm -f $run/$W.pre
   fi
 }
+# run.env set/unset (under the run lock)
+env_set() { { grep -v "^$1=" $run/run.env; print -r -- "$1=$2"; } > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env; }
+# even grid: SIZE.<g> in run.env (written when the tab was created with --size). cols.<g> = last pane of each column so far.
+gs=${gkey#WINDOW}; gs=${gs#.}; [[ -n $gs ]] || gs=-
+gridsize=; cols=()
+[[ -n $window && -n $anchor ]] && gridsize=$(orch_env_get $run SIZE.$gs)
+[[ $gridsize == <1-100> ]] || gridsize=
+ratio=; gcol=0
 newtab=0
+if [[ -n $anchor && -n $gridsize ]]; then
+  cols=(${=$(orch_env_get $run COLS.$gs)})
+  GC=$(( int(rint(sqrt(gridsize * 1.5))) )); (( GC < 1 )) && GC=1
+  GR=$(( (gridsize + GC - 1) / GC ))
+  gi=$#cols; ni=$(orch_env_get $run GRIDN.$gs); [[ $ni == <-> ]] && gi=$ni   # 0-based index of this worker in the grid
+  gcol=$(( gi % GC ))
+  if (( gi < GC )); then
+    dir=right; ratio=$(( (200 * (GC - gcol) / (GC - gcol + 1) + 1) / 2 ))     # column j=gcol+1: 100*(C-j+1)/(C-j+2)
+    (( gcol > 0 )) && [[ -n ${cols[gcol]} ]] && (( ${live[(Ie)${cols[gcol]}]} )) && anchor=${cols[gcol]}   # previous column
+  else
+    dir=below; k=$(( gi / GC + 1 ))
+    rows=0; for (( q = gcol; q < gridsize; q += GC )); do (( rows++ )); done; (( rows < k )) && rows=$k
+    ratio=$(( (200 * (rows - k + 1) / (rows - k + 2) + 1) / 2 ))
+    [[ -n ${cols[gcol+1]} ]] && (( ${live[(Ie)${cols[gcol+1]}]} )) && anchor=${cols[gcol+1]}
+  fi
+  (( ratio < 1 )) && ratio=1; (( ratio > 99 )) && ratio=99
+fi
 if [[ -n $anchor ]]; then
-  (( $#live % 2 )) && dir=right || dir=below   # grid: alternate right/below as the tab fills
-  json=$(rex run -s $session -b $anchor --split=$dir --focus=false --json --label "$W-$role" -c $cwd \
+  if [[ -z $ratio ]]; then
+    (( $#live % 2 )) && dir=right || dir=below   # grid: alternate right/below as the tab fills
+    rargs=()
+  else rargs=(--ratio $ratio); fi
+  json=$(rex run -s $session -b $anchor --split=$dir $rargs --focus=false --json --label "$W-$role" -c $cwd \
     -- env $envs zsh -c $inner 2>/dev/null); rc=$?
 else
   newtab=1
@@ -109,6 +146,13 @@ if (( newtab )); then
       || print -r -- "GROUPNAME.${gkey#WINDOW.}=$label" >> $run/run.env
   fi
   orch_log $run "mở tab $label ($nwin)"
+  # grid state of a fresh tab (a dead tab's old state is dropped)
+  env_set GRIDN.$gs 0; env_set COLS.$gs ""
+  if [[ -n $size ]]; then env_set SIZE.$gs $size; env_set GRIDN.$gs 1; env_set COLS.$gs "$block"
+  else grep -v "^SIZE.$gs=" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env; fi
+elif [[ -n $gridsize ]]; then
+  cols[gcol+1]=$block
+  env_set GRIDN.$gs $((gi + 1)); env_set COLS.$gs "$cols"
 fi
 awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
   && mv $run/workers.tsv.tmp $run/workers.tsv
