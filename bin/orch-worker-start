@@ -137,7 +137,18 @@ if (( bad )); then
   rollback "$@"; orch_die "orch-worker-start: rex run failed; rolled back $W"
 fi
 if (( newtab )); then
-  rex window rename -s $session $nwin $label >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not rename tab $nwin"
+  renamed=0
+  for try in 1 2 3; do
+    rex window rename -s $session $nwin $label >/dev/null 2>&1 && { renamed=1; break; }
+    (( try < 3 )) && sleep 0.3
+  done
+  if (( ! renamed )); then   # an unlabelled tab would never be closed by orch-cleanup: close it (made by this call) and roll back
+    rex block close -s $session $block >/dev/null 2>&1
+    rex window close -s $session $nwin >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not close tab $nwin"
+    rollback "$@"
+    grep -v "^$gkey=\|^GROUPNAME.${gkey#WINDOW.}=\|^SIZE.$gs=\|^GRIDN.$gs=\|^COLS.$gs=" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
+    orch_die "orch-worker-start: could not rename tab $nwin to '$label' after 3 tries; closed it and rolled back $W"
+  fi
   if grep -q "^$gkey=" $run/run.env; then sed "s|^$gkey=.*|$gkey=$nwin|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
   else print -r -- "$gkey=$nwin" >> $run/run.env; fi
   # tab label as created: orch-cleanup closes a tab only while it still carries this label

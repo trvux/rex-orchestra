@@ -312,4 +312,32 @@ kill -0 $sp 2>/dev/null; assert_eq 0 $? "sync waits for the lock"
 rm -rf $run8/.lock; wait $sp
 assert_soon "$(orch_env_get $run8 SLUG)" "tab moved after the lock was released" tab_label $sB8 $w8
 [[ ! -e $run8/.lock ]]; assert_eq 0 $? "sync released its lock"
+# --- h3: rex window rename keeps failing -> tab closed, rolled back, retry works
+run9=$(orch-run-new $repo "orchtest rename"); slug9=$(orch_env_get $run9 SLUG)
+print "OWNS: a.txt" > $run9/brief-A.md
+rshim=$(mk_tmp)
+print -r -- '#!/bin/sh
+[ "$1 $2" = "window rename" ] && [ -n "$FAIL_RENAME" ] && exit 1
+exec "'${realrex}'" "$@"' > $rshim/rex; chmod +x $rshim/rex
+nw=$(nwin)
+FAIL_RENAME=1 PATH=$rshim:$PATH orch-worker-start $run9 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rename fails -> 1"
+assert_soon $nw "rename fail: no tab left" nwin
+assert_eq "" "$(cat $run9/workers.tsv)" "rename fail: workers.tsv clean"
+[[ ! -e $run9/wt-A ]]; assert_eq 0 $? "rename fail: wt-A removed"
+git -C $repo show-ref --quiet refs/heads/orch/$slug9/A; assert_eq 1 $? "rename fail: branch removed"
+assert_eq "" "$(orch_env_get $run9 WINDOW)" "rename fail: no WINDOW in run.env"
+orch-worker-start $run9 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "rename fail: retry ok"
+
+# --- h1: sync-tab does not move a tab whose label changed
+run10=$(orch-run-new $repo "orchtest relabel"); slug10=$(orch_env_get $run10 SLUG)
+print "OWNS: -" > $run10/brief-A.md
+orch-worker-start $run10 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start A (run10)"
+w10=$(orch_env_get $run10 WINDOW); sA10=$ORCH_SESSION
+sB10=$(rex new orchtest-orchH --json --cwd /tmp | jq -r .session_id)
+o10=$(rex block ls -s $sA10 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
+rex window rename -s $sA10 $w10 "mine" >/dev/null 2>&1
+drag_window $sA10 $o10 $sB10; assert_eq 0 $? "drag orchestrator (relabel test)"; export ORCH_SESSION=$sB10
+err=$($BIN/orch-sync-tab $run10 2>&1 >/dev/null); assert_eq 0 $? "relabelled tab: sync ok"
+assert_contains "$err" "not moving" "relabelled tab: warning"
+assert_eq "mine" "$(tab_label $sA10 $w10)" "relabelled tab stays"
 finish
