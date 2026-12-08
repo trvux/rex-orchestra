@@ -32,8 +32,10 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 
 ## 6. Chạy
 1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
-2. `bin/orch-worker-start [--group "<nhóm>"] [--size N] $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong (`--group`: các worker cùng nhóm vào cùng một tab tên nhóm, mỗi nhóm một tab, tới ~6 pane/tab; không có thì tab theo slug của run; hai lệnh chạy song song cùng run an toàn: `$RUN/.lock` tuần tự hoá phần chọn pane/tạo tab/ghi `workers.tsv`). `bin/orch-map set $RUN/map.md <id> '~'`.
-   **Chia nhóm:** mỗi nhóm là một tab, mỗi việc là một pane; gợi ý chia nhóm theo lát/cột của bản đồ. Khi đã biết nhóm có bao nhiêu worker thì đặt `--size N` (N = số worker của nhóm, 1–100) ở worker đầu của nhóm: pane chia thành lưới đều (6 → 3×2, 60 → 10×6) thay vì xen kẽ 50% (60 pane xen kẽ nhỏ dần tới ~1e-18, không nhìn thấy). Chưa biết số worker thì bỏ `--size`.
+2. `bin/orch-worker-start [--group "<nhóm>"] [--size N] $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong (`--group`: các worker cùng nhóm vào cùng một tab tên nhóm, mỗi nhóm một tab; không có thì tab theo slug của run; hai lệnh chạy song song cùng run an toàn: `$RUN/.lock` tuần tự hoá phần chọn pane/tạo tab/ghi `workers.tsv`). `bin/orch-map set $RUN/map.md <id> '~'`.
+   **Chia nhóm:** mỗi nhóm là một tab, mỗi việc là một pane; gợi ý chia nhóm theo lát/cột của bản đồ. Hai cách, chọn theo việc đã biết số worker của nhóm chưa:
+   - **Có `--size N`** (N = số worker của nhóm, 1–100, đặt ở worker đầu của nhóm): pane dựng thành lưới C×R đều, C = round(√(1.5N)) cột, R = ⌈N/C⌉ hàng (6 → 3×2, 60 → 10×6).
+   - **Không `--size`:** pane xen kẽ right/below, mỗi lần chia 50% pane cuối. Chỉ hợp nhóm nhỏ; 60 pane xen kẽ thì pane cuối nhỏ dần tới mức không nhìn thấy.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
 1. `bin/orch-verify $RUN W` (in từng dòng check). **Đây là thứ quyết định, không phải lời worker.**
@@ -48,4 +50,4 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker: `$RUN/metrics.tsv`.
 
 ## 9. Kết thúc
-Người dùng nhận bàn giao → `rex window close -s $(bin/orch-sync-tab --session) <WINDOW trong $RUN/run.env>` (đóng tab của việc; session của Orchestrator giữ nguyên, không kill). Hoặc để `bin/orch-cleanup` dọn. Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.
+Người dùng nhận bàn giao → đóng **mọi** tab của việc: với mỗi dòng `WINDOW*=<tên>` trong `$RUN/run.env` (`WINDOW=` là tab của run, `WINDOW.<slug nhóm>=` là tab của từng nhóm) chạy `rex window close -s $(bin/orch-sync-tab --session) <id>`, id là giá trị sau dấu `=`. Session của Orchestrator giữ nguyên, không kill. Hoặc để `bin/orch-cleanup` dọn (nó đóng mọi tab `WINDOW*` của run, chỉ khi nhãn tab khớp). Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.
