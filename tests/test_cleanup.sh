@@ -2,6 +2,10 @@
 source ${0:A:h}/lib.sh
 source $BIN/_orch-common
 export ORCH_RUNS=$(mk_tmp)/runs
+osj=$(rex new orchtest-orch --json --cwd /tmp)
+export ORCH_SESSION=$(print -r -- $osj | jq -r .session_id)
+export REX_BLOCK=$(print -r -- $osj | jq -r '.initial_windows[0].block_ids[0]')
+nwin() { rex window ls -s $ORCH_SESSION --json | jq '.windows | length'; }
 repo=$(mk_repo)
 old=$(orch-run-new $repo "orchtest old run")
 keep=$(orch-run-new $repo "orchtest keepme"); mv $keep ${keep:h}/keep-old; keep=${keep:h}/keep-old
@@ -9,7 +13,9 @@ new=$(orch-run-new $repo "orchtest new run")
 print "OWNS: a" > $old/brief-A.md
 orch-worker-start $old A r 0 0 0 1 >/dev/null
 wait_for $old/events.tsv $'^A\tfinished' 15
-old_sid=$(orch_env_get $old SESSION)
+oldwin=$(orch_env_get $old WINDOW)
+assert_contains "$oldwin" "window:" "old run has a tab"
+nw=$(nwin)
 ago=$(date -v-10d +%Y%m%d%H%M)
 find $old $keep -exec touch -h -t $ago {} + 2>/dev/null
 
@@ -18,5 +24,18 @@ assert_eq $'REMOVED\t'"$old" "$out" "only old run removed"
 [[ ! -e $old && -e $keep && -e $new ]]; assert_eq 0 $? "dirs"
 assert_not_contains "$(git -C $repo worktree list)" "${old:t}" "old worktrees pruned"
 assert_contains "$(git -C $repo branch --list 'orch/*')" "orchtest-old-run/A" "branches kept"
-assert_eq "" "$(rex ls --json | jq -r --arg s $old_sid '.sessions[] | select(.session_id==$s) | .label')" "old session killed"
+assert_eq $((nw-1)) "$(nwin)" "old run's tab closed"
+assert_eq "" "$(rex window ls -s $ORCH_SESSION --json | jq -r --arg w $oldwin '.windows[] | select(.window_id==$w) | .label')" "that tab is gone"
+assert_eq 1 "$(rex ls --json | jq --arg s $ORCH_SESSION '[.sessions[] | select(.session_id==$s)] | length')" "orchestrator session NOT killed"
+assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg b $REX_BLOCK '[.blocks[] | select(.block_id==$b)] | length')" "orchestrator pane alive"
+
+# legacy run (SHELL_BLOCK, own job session) -> session still killed
+jsj=$(rex new orchtest-legacy --json --cwd /tmp); jsid=$(print -r -- $jsj | jq -r .session_id)
+leg=$ORCH_RUNS/repo-legacy; mkdir -p $leg
+print -r -- "SESSION=$jsid"$'\nSHELL_BLOCK=block:x\nPROJECT='$repo > $leg/run.env
+find $leg -exec touch -h -t $ago {} + 2>/dev/null
+out=$(orch-cleanup)
+assert_eq $'REMOVED\t'"$leg" "$out" "legacy run removed"
+assert_eq 0 "$(rex ls --json | jq --arg s $jsid '[.sessions[] | select(.session_id==$s)] | length')" "legacy job session killed"
+assert_eq 1 "$(rex ls --json | jq --arg s $ORCH_SESSION '[.sessions[] | select(.session_id==$s)] | length')" "orchestrator session still alive"
 finish
