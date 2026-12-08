@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,6 +23,9 @@ func load(follow string) (*mapfmt.Map, string) {
 	path := strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
 	if path == "" {
 		return nil, ""
+	}
+	if fi, e := os.Stat(path); e == nil && fi.IsDir() {
+		path = filepath.Join(path, "map.md")
 	}
 	src, err := os.ReadFile(path)
 	if err != nil {
