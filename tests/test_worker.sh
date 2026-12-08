@@ -90,7 +90,7 @@ print "OWNS: a.txt" > $run3/brief-A.md; print "OWNS: -" > $run3/brief-B.md
 realrex=$(command -v rex); shim=$(mk_tmp)
 print -r -- '#!/bin/sh
 [ "$1" = run ] && [ -n "$FAIL_RUN" ] && exit 1
-exec '$realrex' "$@"' > $shim/rex; chmod +x $shim/rex
+exec "'${realrex}'" "$@"' > $shim/rex; chmod +x $shim/rex
 nw=$(nwin)
 FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rex run fails -> 1"
 [[ ! -e $run3/wt-A ]]; assert_eq 0 $? "wt-A removed"
@@ -103,4 +103,55 @@ assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv empty after B"
 orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "retry A ok"
 wait_for $run3/events.tsv $'A\tfinished' 15
 assert_eq $ns0 "$(nsess)" "no new session at the end"
+# --- a4 hardening
+rex2=$(mk_tmp)
+print -r -- '#!/bin/sh
+case "$1 $2" in
+  "run -s"|"run -b")
+    case "$FAKE_RUN" in
+      empty) exit 0 ;;                                  # exit 0, no JSON
+      garbage) echo "not json"; exit 0 ;;
+      createfail) "'${realrex}'" "$@"; exit 1 ;;            # pane made, then error
+      lockfail) [ -n "$LOCK_WT" ] && git -C "$LOCK_REPO" worktree lock "$LOCK_WT"; exit 1 ;;
+    esac ;;
+  "block ls") [ -n "$FAKE_LS_FAIL" ] && exit 1; [ -n "$FAKE_LS_JUNK" ] && { echo "oops"; exit 0; } ;;
+esac
+exec "'${realrex}'" "$@"' > $rex2/rex; chmod +x $rex2/rex
+npanes() { rex block ls -s $ORCH_SESSION --json | jq '.blocks | length'; }
+
+run4=$(orch-run-new $repo "orchtest harden"); slug4=$(orch_env_get $run4 SLUG)
+print "OWNS: a.txt" > $run4/brief-A.md; print "OWNS: -" > $run4/brief-B.md; print "OWNS: -" > $run4/brief-C.md
+np=$(npanes); nw=$(nwin)
+for mode in empty garbage; do
+  FAKE_RUN=$mode PATH=$rex2:$PATH orch-worker-start $run4 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rex run $mode -> 1"
+  assert_eq "" "$(cat $run4/workers.tsv)" "$mode: no row left"
+  [[ ! -e $run4/wt-A ]]; assert_eq 0 $? "$mode: wt-A removed"
+done
+assert_eq $np "$(npanes)" "no pane created"
+FAKE_RUN=createfail PATH=$rex2:$PATH orch-worker-start $run4 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rex run created pane then failed -> 1"
+assert_eq $np "$(npanes)" "orphan pane closed"
+assert_eq $nw "$(nwin)" "orphan tab closed"
+[[ ! -e $run4/wt-A ]]; assert_eq 0 $? "createfail: wt-A removed"
+
+# rollback failing to remove the worktree says so on stderr
+err=$(LOCK_REPO=$repo LOCK_WT=$run4/wt-A FAKE_RUN=lockfail PATH=$rex2:$PATH orch-worker-start $run4 A x 1 1 1 1 2>&1 >/dev/null)
+assert_contains "$err" "warning: git worktree remove" "worktree remove failure is reported"
+git -C $repo worktree unlock $run4/wt-A 2>/dev/null; git -C $repo worktree remove --force $run4/wt-A 2>/dev/null
+git -C $repo branch -D orch/$slug4/A >/dev/null 2>&1
+
+# rex block ls fails / junk -> stop, open nothing
+orch-worker-start $run4 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "start A (run4)"
+np=$(npanes)
+for v in FAKE_LS_FAIL FAKE_LS_JUNK; do
+  env $v=1 PATH=$rex2:$PATH $BIN/orch-worker-start $run4 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "$v -> 1"
+  assert_eq $np "$(npanes)" "$v: no pane opened"
+  assert_eq 1 "$(wc -l < $run4/workers.tsv | tr -d ' ')" "$v: workers.tsv untouched"
+done
+
+# rollback removes only W's row when others exist
+FAKE_RUN=empty PATH=$rex2:$PATH orch-worker-start $run4 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "B rex run empty -> 1"
+assert_eq "A" "$(cut -f1 $run4/workers.tsv)" "only A's row remains"
+assert_contains "$(orch_worker_field $run4 A 2)" "block:" "A's block still recorded"
+wait_for $run4/events.tsv $'A\tfinished' 15
+assert_eq $ns0 "$(nsess)" "no new session (a4)"
 finish
