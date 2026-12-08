@@ -13,8 +13,8 @@ for d in $root/*(N/); do
   (( ${current[(Ie)$d]} )) && continue
   [[ -n $(find $d -mtime -7 -print -quit 2>/dev/null) ]] && continue
   project=$(orch_env_get $d PROJECT 2>/dev/null) session=$(orch_env_get $d SESSION 2>/dev/null)
-  window=$(orch_env_get $d WINDOW 2>/dev/null)
-  if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null && [[ -n $window ]]; then
+  windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $d/run.env 2>/dev/null)"})   # one tab per group
+  if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null && (( $#windows )); then
     # the tab follows the orchestrator first; if that cannot be told (orchestrator gone), close it where it was last seen
     cur=$($ORCH_BIN/orch-sync-tab $d 2>/dev/null); rc=$?
     (( rc == 2 )) && { print -u2 -r -- "orch-cleanup: ORCH_SESSION disagrees with the orchestrator block of $d; skipping it"; continue; }
@@ -24,7 +24,7 @@ for d in $root/*(N/); do
     for w in $d/wt-*(N/); do git -C $project worktree remove --force $w >/dev/null 2>&1; done
   fi
   if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null; then
-    [[ -n $window && -n $session ]] && rex window close -s $session $window >/dev/null 2>&1
+    if [[ -n $session ]]; then for window in $windows; do rex window close -s $session $window >/dev/null 2>&1; done; fi
   else
     [[ -n $session ]] && rex session kill $session >/dev/null 2>&1
   fi

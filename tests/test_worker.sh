@@ -203,4 +203,33 @@ assert_eq 1 "$(grep -c '^WINDOW=' $run6/run.env)" "parallel: one WINDOW line"
 mkdir $run6/.lock; print 999999 > $run6/.lock/pid; print "OWNS: -" > $run6/brief-C.md
 orch-worker-start $run6 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "stale lock taken over"
 [[ ! -e $run6/.lock ]]; assert_eq 0 $? "lock removed after stale takeover"
+# --- c2: --group = one tab per group, panes inside; no --group = slug tab; no new session
+run7=$(orch-run-new $repo "orchtest groups"); slug7=$(orch_env_get $run7 SLUG)
+for w in A B C D; do print "OWNS: -" > $run7/brief-$w.md; done
+nw=$(nwin); ns=$(nsess)
+orch-worker-start --group "việc A" $run7 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A1"
+orch-worker-start --group "việc B" $run7 B r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group B1"
+orch-worker-start --group "việc A" $run7 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A2"
+orch-worker-start $run7 D r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "default group"
+wa=$(orch_env_get $run7 WINDOW.viec-a); wb=$(orch_env_get $run7 WINDOW.viec-b); wd=$(orch_env_get $run7 WINDOW)
+assert_eq $((nw+3)) "$(nwin)" "3 groups -> 3 tabs"
+assert_eq 2 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $wa '[.blocks[] | select(.window_id==$w)] | length')" "group A tab: 2 panes"
+assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $wb '[.blocks[] | select(.window_id==$w)] | length')" "group B tab: 1 pane"
+assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $wd '[.blocks[] | select(.window_id==$w)] | length')" "default tab: 1 pane"
+assert_eq "việc A" "$(rex window ls -s $ORCH_SESSION --json | jq -r --arg w $wa '.windows[] | select(.window_id==$w) | .label')" "tab named by group"
+assert_eq $slug7 "$(rex window ls -s $ORCH_SESSION --json | jq -r --arg w $wd '.windows[] | select(.window_id==$w) | .label')" "default tab named by slug"
+assert_eq $ns "$(nsess)" "groups: no new session"
+orch-worker-start --group $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--group without a name -> 1"
+# all tabs of the run follow a dragged orchestrator
+sB7=$(rex new orchtest-orchG --json --cwd /tmp | jq -r .session_id); sA7=$ORCH_SESSION
+ow=$(rex block ls -s $sA7 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
+rex window move -s $sA7 $ow --to $sB7 >/dev/null 2>&1; export ORCH_SESSION=$sB7
+$BIN/orch-sync-tab $run7 >/dev/null; assert_eq 0 $? "sync after drag"
+assert_eq 3 "$(rex window ls -s $sB7 --json | jq --arg a $wa --arg b $wb --arg d $wd '[.windows[] | select(.window_id==$a or .window_id==$b or .window_id==$d)] | length')" "all 3 tabs moved to B"
+# cleanup closes every tab of an old run
+ago=$(date -v-10d +%Y%m%d%H%M); find $run7 -exec touch -h -t $ago {} + 2>/dev/null
+for r in $ORCH_RUNS/*(N/); do [[ $r != $run7 ]] && find $r -exec touch -h -t $(date +%Y%m%d%H%M) {} + 2>/dev/null; done
+rm -f $ORCH_RUNS/CURRENT.*
+orch-cleanup >/dev/null
+assert_eq 0 "$(rex window ls -s $sB7 --json | jq --arg a $wa --arg b $wb --arg d $wd '[.windows[] | select(.window_id==$a or .window_id==$b or .window_id==$d)] | length')" "cleanup closed every tab of the run"
 finish

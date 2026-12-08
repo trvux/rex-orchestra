@@ -32,7 +32,7 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 
 ## 6. Chạy
 1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
-2. `bin/orch-worker-start $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong (hai lệnh chạy song song cùng run an toàn: `$RUN/.lock` tuần tự hoá phần chọn pane/tạo tab/ghi `workers.tsv`). `bin/orch-map set $RUN/map.md <id> '~'`.
+2. `bin/orch-worker-start [--group "<nhóm>"] $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong (`--group`: các worker cùng nhóm vào cùng một tab tên nhóm, mỗi nhóm một tab, tới ~6 pane/tab; không có thì tab theo slug của run; hai lệnh chạy song song cùng run an toàn: `$RUN/.lock` tuần tự hoá phần chọn pane/tạo tab/ghi `workers.tsv`). `bin/orch-map set $RUN/map.md <id> '~'`.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
 1. `bin/orch-verify $RUN W` (in từng dòng check). **Đây là thứ quyết định, không phải lời worker.**

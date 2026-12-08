@@ -1,5 +1,5 @@
 #!/bin/zsh
-# orch-sync-tab <run>        make the run's tab (WINDOW) live in the orchestrator's CURRENT session; prints
+# orch-sync-tab <run>        make every tab of the run (WINDOW, WINDOW.<group>) live in the orchestrator's CURRENT session; prints
 #                            that session id. Silent on success except the id.
 # orch-sync-tab --session [block]   print the session now holding block (default $REX_BLOCK).
 # The session is always derived from the orchestrator block (ORCH_BLOCK in run.env, else $REX_BLOCK):
@@ -30,11 +30,12 @@ run=${1:A}
 block=$(orch_env_get $run ORCH_BLOCK); [[ -n $block ]] || block=$REX_BLOCK
 cur=$(derive $block); rc=$?
 (( rc )) && exit $rc
-window=$(orch_env_get $run WINDOW)
-if [[ -n $window ]]; then
+windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $run/run.env)"})   # WINDOW= and WINDOW.<group>=: every tab of the run
+if (( $#windows )); then
   # one call: windows of the current session
   list=$(rex window ls -s $cur --json 2>/dev/null) || { print -u2 -r -- "orch-sync-tab: rex window ls failed for $cur"; exit 1; }
   print -r -- $list | jq -e '.windows | type == "array"' >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: bad JSON from rex window ls"; exit 1; }
+  for window in $windows; do
   if ! print -r -- $list | jq -e --arg w $window '[.windows[] | select(.window_id == $w)] | length > 0' >/dev/null 2>&1; then
     old=$(orch_env_get $run SESSION)
     if [[ -n $old && $old != $cur ]]; then
@@ -45,6 +46,7 @@ if [[ -n $window ]]; then
       fi   # else the tab was closed: nothing to move (orch-worker-start makes a new one)
     fi
   fi
+  done
 fi
 # SESSION in run.env = snapshot of the current session (under the run lock unless the caller holds it)
 if [[ $(orch_env_get $run SESSION) != $cur ]]; then

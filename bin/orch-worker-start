@@ -1,9 +1,16 @@
 #!/bin/zsh
-# orch-worker-start <run> <W> <role> <C1> <C2> <C3> <C4>
+# orch-worker-start [--group <name>] <run> <W> <role> <C1> <C2> <C3> <C4>
+# --group: workers of the same group share one tab named <name> (run.env WINDOW.<slug of name>=); without it the
+# tab is named by the run slug (run.env WINDOW=). A group is a tab of up to ~6 panes.
 # Scores the worker, makes its worktree (C4>0), opens a labelled pane in the run's tab (tab created for the first worker) running
 # orch-worker-exec. Requires <run>/brief-<W>.md. Prints the block id.
 source ${0:A:h}/_orch-common
-(( $# == 7 )) || orch_die "usage: orch-worker-start <run> <W> <role> C1 C2 C3 C4"
+group=
+if [[ $1 == --group ]]; then
+  (( $# >= 2 )) && [[ -n $2 ]] || orch_die "orch-worker-start: --group needs a name"
+  group=$2; shift 2
+fi
+(( $# == 7 )) || orch_die "usage: orch-worker-start [--group NAME] <run> <W> <role> C1 C2 C3 C4"
 run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
 [[ -n $role ]] || orch_die "orch-worker-start: empty role"
@@ -31,7 +38,13 @@ slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)   # orch/<slug
 # Tab of this run (WINDOW in run.env) lives in the orchestrator's session. Live panes of the tab are
 # read from rex; only a successful `rex block ls` with valid JSON counts, any other failure aborts
 # (never open a pane on a guess).
-window=$(orch_env_get $run WINDOW)
+if [[ -n $group ]]; then
+  gkey=WINDOW.$(orch_slug "$group"); label=$group
+  [[ $gkey != "WINDOW." ]] || orch_die "orch-worker-start: bad group name '$group'"
+else
+  gkey=WINDOW; label=$slug
+fi
+window=$(orch_env_get $run $gkey)
 list=$(rex block ls -s $session --json 2>/dev/null) || orch_die "orch-worker-start: rex block ls failed for session $session"
 print -r -- $list | jq -e '.blocks | type == "array"' >/dev/null 2>&1 || orch_die "orch-worker-start: rex block ls gave invalid JSON for session $session"
 live=()
@@ -94,10 +107,10 @@ if (( bad )); then
   rollback "$@"; orch_die "orch-worker-start: rex run failed; rolled back $W"
 fi
 if (( newtab )); then
-  rex window rename -s $session $nwin $slug >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not rename tab $nwin"
-  if grep -q '^WINDOW=' $run/run.env; then sed "s|^WINDOW=.*|WINDOW=$nwin|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
-  else print -r -- "WINDOW=$nwin" >> $run/run.env; fi
-  orch_log $run "mở tab $slug ($nwin)"
+  rex window rename -s $session $nwin $label >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not rename tab $nwin"
+  if grep -q "^$gkey=" $run/run.env; then sed "s|^$gkey=.*|$gkey=$nwin|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
+  else print -r -- "$gkey=$nwin" >> $run/run.env; fi
+  orch_log $run "mở tab $label ($nwin)"
 fi
 awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
   && mv $run/workers.tsv.tmp $run/workers.tsv
