@@ -1,0 +1,18 @@
+#!/bin/zsh
+# Stand-in for `claude -p ... --output-format stream-json` in tests. Spends no tokens.
+# Env: FAKE_ARGS_LOG (append argv, tab-joined), FAKE_PLAN (sh file sourced in cwd; may do git work
+# and set FAKE_SUBTYPE FAKE_EXIT FAKE_RESULT FAKE_DENIALS FAKE_SLEEP).
+[[ -n $FAKE_ARGS_LOG ]] && print -r -- "${(pj:\t:)@}" >> $FAKE_ARGS_LOG
+sid="fake-$RANDOM$RANDOM"
+args=("$@")
+for (( i=1; i<=$#args; i++ )); do [[ $args[i] == --resume ]] && sid=$args[i+1]; done
+FAKE_SUBTYPE=success FAKE_EXIT=0 FAKE_RESULT="STATUS: done" FAKE_DENIALS='[]' FAKE_SLEEP=0
+[[ -n $FAKE_PLAN ]] && source $FAKE_PLAN
+jq -cn --arg sid $sid '{type:"system",subtype:"init",session_id:$sid,model:"fake",tools:[]}'
+jq -cn --arg sid $sid '{type:"assistant",session_id:$sid,message:{content:[{type:"tool_use",name:"Bash",input:{command:"echo fake work"}},{type:"text",text:"working"}]}}'
+sleep $FAKE_SLEEP
+jq -cn --arg sid $sid --arg st $FAKE_SUBTYPE --arg res $FAKE_RESULT --argjson den $FAKE_DENIALS \
+  '{type:"result",subtype:$st,is_error:($st!="success"),session_id:$sid,num_turns:3,duration_ms:1234,
+    total_cost_usd:0.01,usage:{input_tokens:10,output_tokens:20,cache_read_input_tokens:300,cache_creation_input_tokens:400},
+    permission_denials:$den,result:$res}'
+exit $FAKE_EXIT

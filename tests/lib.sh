@@ -1,0 +1,38 @@
+# Shared test helpers. Source from tests/test_*.sh (zsh).
+ROOT=${0:A:h:h}
+BIN=$ROOT/bin
+export PATH=$BIN:$PATH
+export ORCH_CLAUDE=$ROOT/tests/fake-claude
+T_PASS=0
+T_FAIL=0
+
+assert_eq() { # expected actual name
+  if [[ "$1" == "$2" ]]; then T_PASS=$((T_PASS+1)); else
+    T_FAIL=$((T_FAIL+1)); print -r -- "  FAIL $3"; print -r -- "    want: ${(q+)1}"; print -r -- "    got:  ${(q+)2}"; fi
+}
+assert_contains() { # haystack needle name
+  if [[ "$1" == *"$2"* ]]; then T_PASS=$((T_PASS+1)); else
+    T_FAIL=$((T_FAIL+1)); print -r -- "  FAIL $3"; print -r -- "    missing: ${(q+)2}"; print -r -- "    in: ${(q+)1[1,400]}"; fi
+}
+assert_not_contains() {
+  if [[ "$1" != *"$2"* ]]; then T_PASS=$((T_PASS+1)); else
+    T_FAIL=$((T_FAIL+1)); print -r -- "  FAIL $3"; print -r -- "    unexpected: ${(q+)2}"; fi
+}
+mk_tmp() { mktemp -d "${TMPDIR:-/tmp}/orchtest.XXXXXX"; }
+mk_repo() { # echoes path of a fresh git repo with one commit
+  local d; d=$(mk_tmp)/repo; mkdir -p $d
+  git -C $d init -q -b main && print hi > $d/README.md && git -C $d add . && git -C $d -c user.name=t -c user.email=t@t commit -qm init
+  print -r -- $d
+}
+rex_kill_orchtest() {
+  local ids; ids=(${(f)"$(rex ls --json 2>/dev/null | jq -r '.sessions[] | select(.label|startswith("orchtest")) | .session_id')"})
+  (( ${#ids} )) && rex session kill ${ids[@]} >/dev/null 2>&1
+  return 0
+}
+rex_cleanup_trap() { trap rex_kill_orchtest EXIT; }
+wait_for() { # file pattern [timeout_s] -> 0 when grep finds pattern
+  local f=$1 p=$2 t=${3:-15} i=0
+  while (( i < t*10 )); do grep -q -- "$p" "$f" 2>/dev/null && return 0; sleep 0.1; i=$((i+1)); done
+  return 1
+}
+finish() { print -r -- "  $T_PASS passed, $T_FAIL failed"; (( T_FAIL == 0 )); }

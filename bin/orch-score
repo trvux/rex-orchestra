@@ -1,0 +1,15 @@
+#!/bin/zsh
+# orch-score C1 C2 C3 C4 -> model<TAB>effort<TAB>perm<TAB>max_turns<TAB>max_budget_usd
+# C1 khối lượng, C2 suy luận, C3 tự quyết, C4 hậu quả; each 0-2. See docs/design.md §8.
+if (( $# != 4 )); then print -u2 "usage: orch-score C1 C2 C3 C4 (each 0-2)"; exit 2; fi
+for c in "$@"; do
+  [[ $c == [012] ]] || { print -u2 "orch-score: '$c' not in 0-2"; exit 2; }
+done
+sum=$(( $1 + $2 + $3 + $4 ))
+if   (( sum <= 2 )); then row=(haiku low 15 0.5)
+elif (( sum <= 4 )); then row=(sonnet low 30 2)
+elif (( sum <= 6 )); then row=(sonnet medium 50 4)
+else                      row=(sonnet high 80 6)
+fi
+perm=auto; (( $4 == 2 )) && perm=manual
+print -r -- "$row[1]"$'\t'"$row[2]"$'\t'"$perm"$'\t'"$row[3]"$'\t'"$row[4]"
