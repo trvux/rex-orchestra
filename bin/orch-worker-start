@@ -1,0 +1,39 @@
+#!/bin/zsh
+# orch-worker-start <run> <W> <role> <C1> <C2> <C3> <C4>
+# Scores the worker, makes its worktree (C4>0), opens a labelled pane in the job session running
+# orch-worker-exec. Requires <run>/brief-<W>.md. Prints the block id.
+source ${0:A:h}/_orch-common
+(( $# == 7 )) || orch_die "usage: orch-worker-start <run> <W> <role> C1 C2 C3 C4"
+run=${1:A} W=$2 role=$3; shift 3
+[[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
+[[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
+awk -F'\t' -v w=$W '$1==w{f=1} END{exit !f}' $run/workers.tsv && orch_die "orch-worker-start: $W already started"
+score=$(orch-score "$@") || exit 1
+s=(${(ps:\t:)score})
+model=$s[1] effort=$s[2] perm=$s[3] turns=$s[4] budget=$s[5]
+session=$(orch_env_get $run SESSION) project=$(orch_env_get $run PROJECT)
+slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)   # orch/<slug>/main
+
+if (( $4 > 0 )); then
+  wt=$run/wt-$W cwd=$run/wt-$W
+  git -C $project worktree add -q -b orch/$slug/$W $wt $branch || orch_die "orch-worker-start: worktree add failed"
+else
+  wt=- cwd=$project
+fi
+
+anchor=$(awk -F'\t' '$2 ~ /^block:/ {b=$2} END{print b}' $run/workers.tsv)
+[[ -n $anchor ]] || anchor=$(orch_env_get $run SHELL_BLOCK)
+print -r -- "$W"$'\t-\t'"$role"$'\t'"$model"$'\t'"$effort"$'\t'"$perm"$'\t'"$turns"$'\t'"$budget"$'\t'"$cwd"$'\t'"$wt"$'\t'"$4" >> $run/workers.tsv
+
+prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
+# env the pane needs (tests point ORCH_CLAUDE at a fake); the Rex server does not inherit our env
+envs=()
+for v in ORCH_CLAUDE ORCH_RUNS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
+inner="${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} -- ${(q)prompt}; exec zsh -i"
+json=$(rex run -s $session -b $anchor --split=right --focus=false --json --label "$W-$role" -c $cwd \
+  -- env $envs zsh -c $inner) || orch_die "orch-worker-start: rex run failed"
+block=$(print -r -- $json | jq -r '.block_ids[0]')
+awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
+  && mv $run/workers.tsv.tmp $run/workers.tsv
+orch_log $run "mở worker $W ($role): điểm $1/$2/$3/$4 → $model $effort $perm, tối đa $turns lượt \$$budget, cwd ${cwd:t} (claude -p --permission-mode $perm --permission-prompts none)"
+print -r -- $block

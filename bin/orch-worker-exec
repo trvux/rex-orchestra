@@ -1,0 +1,63 @@
+#!/bin/zsh
+# orch-worker-exec <run> <W> [--resume SID] [--allow TOOL]... -- <prompt>
+# Runs one headless worker turn-set in the current pane (design §5.3, §11):
+# stream -> <run>/<W>.<n>.jsonl, readable progress -> pane, then result-<W>.md, metrics.tsv, events.tsv.
+source ${0:A:h}/_orch-common
+run=${1:A} W=$2; shift 2
+resume="" allow=()
+while (( $# )); do
+  case $1 in
+    --resume) resume=$2; shift 2 ;;
+    --allow) allow+=($2); shift 2 ;;
+    --) shift; break ;;
+    *) orch_die "orch-worker-exec: unknown arg $1" ;;
+  esac
+done
+prompt="$*"
+[[ -n $prompt ]] || orch_die "orch-worker-exec: empty prompt"
+row=$(awk -F'\t' -v w=$W '$1==w' $run/workers.tsv)
+[[ -n $row ]] || orch_die "orch-worker-exec: $W not in workers.tsv"
+f=(${(ps:\t:)row})
+model=$f[4] effort=$f[5] perm=$f[6] turns=$f[7] budget=$f[8] cwd=$f[9]
+
+n=$(( $(awk -F'\t' -v w=$W '$1==w && $2=="started"' $run/events.tsv | wc -l) + 1 ))
+log=$run/$W.$n.jsonl
+print -r -- "$W"$'\tstarted\t'"$n" >> $run/events.tsv
+
+cmd=(${ORCH_CLAUDE:-claude} -p "$prompt"
+  --model $model --effort $effort --max-turns $turns --max-budget-usd $budget
+  --permission-mode $perm --permission-prompts none
+  --strict-mcp-config --disable-slash-commands --setting-sources project --no-chrome
+  --output-format stream-json --verbose)
+[[ -n $resume ]] && cmd+=(--resume $resume)
+(( $#allow )) && cmd+=(--allowedTools $allow)   # variadic: keep last
+
+print -P "%B[$W lần $n]%b $model/$effort · tối đa $turns lượt, \$$budget · $perm"
+cd $cwd || orch_die "orch-worker-exec: cannot cd $cwd"
+$cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
+  fromjson? |
+  if .type == "assistant" then
+    (.message.content[]? |
+      if .type == "tool_use" then "  → \(.name) \(.input.command // .input.file_path // .input.pattern // .input.description // "" | tostring | .[0:110])"
+      elif .type == "text" and (.text|length) > 0 then "  · \(.text | gsub("\n"; " ") | .[0:140])"
+      else empty end)
+  elif .type == "result" then "■ \(.subtype) · \(.num_turns) lượt · \(.duration_ms/1000|floor)s · $\(.total_cost_usd)"
+  else empty end'
+code=$pipestatus[1]
+
+res=$(jq -c 'select(.type=="result")' $log 2>/dev/null | tail -1)
+if [[ -n $res ]]; then
+  print -r -- $res | jq -r '.result // ""' > $run/result-$W.md
+  [[ -s $run/result-$W.md ]] || print -r -- $'STATUS: failed\nSUMMARY: worker không để lại tin nhắn cuối' > $run/result-$W.md
+  print -r -- $res | jq -r --arg w $W --arg n $n --arg m $model --arg e $effort --arg c $code \
+    '[$w,$n,$m,$e,.subtype,$c,.num_turns,.duration_ms,.total_cost_usd,.usage.input_tokens,.usage.output_tokens,
+      .usage.cache_read_input_tokens,.usage.cache_creation_input_tokens,.session_id] | map(tostring) | join("\t")' >> $run/metrics.tsv
+  subtype=$(print -r -- $res | jq -r .subtype)
+  denials=$(print -r -- $res | jq -r '.permission_denials | length')
+else
+  print -r -- $'STATUS: failed\nSUMMARY: không có dòng result (claude chết giữa chừng?), xem '"$W.$n.err" > $run/result-$W.md
+  print -r -- "$W"$'\t'"$n"$'\t'"$model"$'\t'"$effort"$'\tno_result\t'"$code"$'\t\t\t\t\t\t\t\t' >> $run/metrics.tsv
+  subtype=no_result denials=0
+fi
+print -r -- "$W"$'\tfinished\t'"$n"$'\t'"$subtype"$'\texit='"$code"$'\tdenials='"$denials" >> $run/events.tsv
+print -r -- "--- xong lần $n ($subtype). Pane giữ lại để xem; orchestrator sẽ kiểm. ---"

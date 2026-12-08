@@ -14,7 +14,7 @@ project=$(git -C $project rev-parse --show-toplevel)
 root=$(orch_runs_root)
 run=$root/${project:t}-$(date +%F)-$slug
 [[ -e $run ]] && orch_die "orch-run-new: $run already exists"
-branch=orch/$slug
+branch=orch/$slug/main   # workers: orch/$slug/<W> (git cannot have both orch/x and orch/x/A)
 git -C $project show-ref --quiet refs/heads/$branch && orch_die "orch-run-new: branch $branch already exists"
 
 mkdir -p $run || exit 1
