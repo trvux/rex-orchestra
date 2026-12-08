@@ -18,6 +18,7 @@ assert_eq orchtest-lam-auth "$(orch_env_get $run SLUG)" "SLUG"
 assert_eq orch/orchtest-lam-auth/main "$(orch_env_get $run BRANCH)" "BRANCH"
 assert_eq "$(git -C $repo rev-parse HEAD)" "$(orch_env_get $run BASE)" "BASE"
 assert_contains "$(orch_env_get $run SHELL_BLOCK)" "block:" "SHELL_BLOCK"
+assert_eq 1 "$(rex block ls -s $sid --json | jq --arg b "$(orch_env_get $run SHELL_BLOCK)" '[.. | objects | select(.block_id? == $b)] | length')" "SHELL_BLOCK exists in session"
 assert_eq orch/orchtest-lam-auth/main "$(git -C $run/wt-main branch --show-current)" "wt-main on run branch"
 for f in map.md log.md workers.tsv events.tsv metrics.tsv; do [[ -f $run/$f ]]; assert_eq 0 $? "has $f"; done
 assert_contains "$(cat $run/map.md)" "## @cơ chế" "map skeleton"

@@ -51,4 +51,34 @@ print "OWNS: c" > $run/brief-C.md
 FAKE_PLAN= orch-worker-start $run C x 0 0 0 2 >/dev/null; assert_eq manual "$(orch_worker_field $run C 6)" "C manual"
 orch-worker-start $run C x 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "duplicate W -> 1"
 wait_for $run/events.tsv $'C\tfinished' 15
+
+# anchor dead (SHELL_BLOCK gone, no live worker block) -> new anchor pane, worker still opens
+run2=$(orch-run-new $repo "orchtest dead anchor")
+sid2=$(orch_env_get $run2 SESSION); slug2=$(orch_env_get $run2 SLUG)
+print "OWNS: a.txt" > $run2/brief-A.md
+sed -i '' 's|^SHELL_BLOCK=.*|SHELL_BLOCK=block:deadbeef|' $run2/run.env
+orch-worker-start $run2 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "dead anchor -> start ok"
+nb=$(orch_env_get $run2 SHELL_BLOCK)
+assert_contains "$nb" "block:" "SHELL_BLOCK replaced"
+assert_not_contains "$nb" deadbeef "SHELL_BLOCK not the dead one"
+assert_contains "$(orch_worker_field $run2 A 2)" "block:" "A block recorded (dead anchor)"
+wait_for $run2/events.tsv $'A\tfinished' 15
+
+# rex run fails -> only this call's leftovers removed, retry works
+run3=$(orch-run-new $repo "orchtest rollback")
+sid3=$(orch_env_get $run3 SESSION); slug3=$(orch_env_get $run3 SLUG)
+print "OWNS: a.txt" > $run3/brief-A.md; print "OWNS: -" > $run3/brief-B.md
+realrex=$(command -v rex); shim=$(mk_tmp)
+print -r -- '#!/bin/sh
+[ "$1" = run ] && [ -n "$FAIL_RUN" ] && [ -z "$_N" ] && { for a; do [ "$a" = -b ] && exit 1; done; }
+exec '$realrex' "$@"' > $shim/rex; chmod +x $shim/rex
+FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rex run fails -> 1"
+[[ ! -e $run3/wt-A ]]; assert_eq 0 $? "wt-A removed"
+git -C $repo show-ref --quiet refs/heads/orch/$slug3/A; assert_eq 1 $? "branch removed"
+assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv row removed"
+FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "read-only rex run fails -> 1"
+[[ ! -e $run3/B.pre ]]; assert_eq 0 $? "B.pre removed"
+assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv empty after B"
+orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "retry A ok"
+wait_for $run3/events.tsv $'A\tfinished' 15
 finish
