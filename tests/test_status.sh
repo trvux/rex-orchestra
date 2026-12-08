@@ -32,6 +32,8 @@ start den 'FAKE_SLEEP=2; FAKE_DENIALS='"'"'[{"tool_name":"Bash","tool_input":{"c
 assert_soon working "den: working" state
 assert_soon blocked "den: blocked" state
 assert_contains "$(msg)" "quyền" "den: msg says quyền"
+assert_contains "$(msg)" "Bash" "den: msg names the tool"
+[[ "$(msg)" != *"rm -rf"* ]]; assert_eq 0 $? "den: msg does not leak the command"
 
 # STATUS: blocked -> blocked
 start blk 'FAKE_SLEEP=2; FAKE_RESULT=$'"'"'STATUS: blocked\nSUMMARY: thieu thong tin'"'"

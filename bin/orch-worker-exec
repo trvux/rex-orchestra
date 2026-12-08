@@ -72,7 +72,7 @@ print -r -- "$W"$'\tfinished\t'"$n"$'\t'"$subtype"$'\texit='"$code"$'\tdenials='
   rstat=$(sed -n 's/^STATUS:[[:space:]]*//p' $run/result-$W.md | head -1)
   if (( ${denials:-0} > 0 )); then
     rstate=blocked
-    rmsg="cần quyền: $(print -r -- $res | jq -r '[.permission_denials[]? | (.tool_input.command // .tool_input.file_path // .tool_name // "")] | first // ""' 2>/dev/null)"
+    rmsg="cần quyền: $(print -r -- $res | jq -r '[.permission_denials[]? | (.tool_name // "")] | first // ""' 2>/dev/null)"
   elif [[ $subtype == error_max_turns ]]; then rstate=blocked rmsg="hết lượt"
   elif [[ $subtype != success || $code != 0 ]]; then rstate=blocked rmsg="lỗi: $subtype exit=$code"
   elif [[ $rstat != done* ]]; then rstate=blocked rmsg="${rstat:-không rõ}: $rmsg"
