@@ -16,6 +16,8 @@ Scripts: `~/Documents/rex-orchestra/bin/` (gọi bằng đường dẫn đầy �
 1. `bin/orch-cleanup` (dọn lần chạy cũ > 7 ngày).
 2. Nếu pane `map-usm` chưa có trong session này: `bin/orch-layout`.
 
+**Session không cố định.** Người dùng có thể kéo mày sang session khác bất cứ lúc nào. Mọi script suy session từ block của mày (`ORCH_BLOCK` trong `run.env`, mặc định `$REX_BLOCK`) ở mỗi lần gọi; `SESSION` trong `run.env` chỉ là ảnh chụp. Tab của việc tự đi theo mày (`orch-listen` kiểm mỗi ~3 giây, `orch-worker-start/resume/cleanup` kiểm khi gọi). Con trỏ run là `runs/CURRENT.<block id của mày>`. Đừng tự giữ id session trong đầu hay tự gõ `rex … -s <session>`; cần id thì `bin/orch-sync-tab --session`.
+
 ## 3. Bước 0: có nên chia?
 Chỉ chia khi việc song song được, làm phình ngữ cảnh, hoặc cần chuyên môn riêng. Chia **theo ngữ cảnh** (mỗi worker ôm trọn một cột USM, cả code lẫn test của nó), không cắt theo giai đoạn (planner/coder/tester). Không thoả → 1 worker. Worker song song phải có `OWNS` **không chồng nhau**; đụng nhau → chạy tuần tự (`<id`).
 
@@ -30,7 +32,7 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 
 ## 6. Chạy
 1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
-2. `bin/orch-worker-start $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong. `bin/orch-map set $RUN/map.md <id> '~'`.
+2. `bin/orch-worker-start [--group "<nhóm>"] $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong (`--group`: các worker cùng nhóm vào cùng một tab tên nhóm, mỗi nhóm một tab, tới ~6 pane/tab; không có thì tab theo slug của run; hai lệnh chạy song song cùng run an toàn: `$RUN/.lock` tuần tự hoá phần chọn pane/tạo tab/ghi `workers.tsv`). `bin/orch-map set $RUN/map.md <id> '~'`.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
 1. `bin/orch-verify $RUN W` (in từng dòng check). **Đây là thứ quyết định, không phải lời worker.**
@@ -45,4 +47,4 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker: `$RUN/metrics.tsv`.
 
 ## 9. Kết thúc
-Người dùng nhận bàn giao → `rex window close <WINDOW trong $RUN/run.env>` (đóng tab của việc; session của Orchestrator giữ nguyên, không kill). Hoặc để `bin/orch-cleanup` dọn. Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.
+Người dùng nhận bàn giao → `rex window close -s $(bin/orch-sync-tab --session) <WINDOW trong $RUN/run.env>` (đóng tab của việc; session của Orchestrator giữ nguyên, không kill). Hoặc để `bin/orch-cleanup` dọn. Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.

@@ -33,6 +33,12 @@ rex_kill_orchtest() {
 # zsh: an EXIT trap set inside a function fires when the function returns, so set it here.
 trap rex_kill_orchtest EXIT
 rex_cleanup_trap() { :; }
+# Code under test derives the session from $REX_BLOCK. Never let it be the user's real pane: every test
+# gets its own throwaway orchestrator session (orchtest-lib); tests that need more override these.
+_lib_j=$(rex new orchtest-lib --json --cwd /tmp)
+export ORCH_SESSION=$(print -r -- $_lib_j | jq -r .session_id)
+export REX_BLOCK=$(print -r -- $_lib_j | jq -r '.initial_windows[0].block_ids[0]')
+[[ $ORCH_SESSION == session:* && $REX_BLOCK == block:* ]] || { print -u2 "tests/lib.sh: cannot create the orchtest-lib session"; exit 1; }
 wait_for() { # file pattern [timeout_s] -> 0 when grep finds pattern
   local f=$1 p=$2 t=${3:-15} i=0
   while (( i < t*10 )); do grep -q -- "$p" "$f" 2>/dev/null && return 0; sleep 0.1; i=$((i+1)); done

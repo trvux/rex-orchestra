@@ -4,6 +4,7 @@ export ORCH_RUNS=$(mk_tmp)/runs
 json=$(rex new orchtest-layout --json --cwd /tmp)
 sid=$(print -r -- $json | jq -r .session_id)
 blk=$(print -r -- $json | jq -r '.initial_windows[0].block_ids[0]')
+export ORCH_SESSION=$sid REX_BLOCK=$blk   # this test's own orchestrator, not the one from lib.sh
 orch-layout $blk >/dev/null; assert_eq 0 $? "layout 1"
 orch-layout $blk >/dev/null; assert_eq 0 $? "layout 2 (idempotent)"
 sleep 1
@@ -19,8 +20,8 @@ sj1=$json; sj2=$(rex new orchtest-layout2 --json --cwd /tmp)
 sid2=$(print -r -- $sj2 | jq -r .session_id); blk2=$(print -r -- $sj2 | jq -r '.initial_windows[0].block_ids[0]')
 r1=$(ORCH_SESSION=$sid REX_BLOCK=$blk $BIN/orch-run-new $repo "orchtest alpha")
 r2=$(ORCH_SESSION=$sid2 REX_BLOCK=$blk2 $BIN/orch-run-new $repo "orchtest bravo")
-[[ $r1 != $r2 && -f $ORCH_RUNS/CURRENT.${sid#session:} && -f $ORCH_RUNS/CURRENT.${sid2#session:} ]]; assert_eq 0 $? "two pointers"
-orch-layout $blk >/dev/null; orch-layout $blk2 >/dev/null
+[[ $r1 != $r2 && -f $ORCH_RUNS/CURRENT.${blk#block:} && -f $ORCH_RUNS/CURRENT.${blk2#block:} ]]; assert_eq 0 $? "two pointers"
+orch-layout $blk >/dev/null; ORCH_SESSION=$sid2 orch-layout $blk2 >/dev/null
 sleep 2
 u1=$(rex block ls -s $sid --json | jq -r '.blocks[] | select(.label=="map-usm") | .block_id')
 u2=$(rex block ls -s $sid2 --json | jq -r '.blocks[] | select(.label=="map-usm") | .block_id')

@@ -23,6 +23,30 @@ kill $lp 2>/dev/null
 assert_eq $'A\tstarted\t1\nA\tfinished\t1\tsuccess\texit=0\tdenials=0' "$(cat $tmp/listen)" "listen filters and follows"
 : > $run/workers.tsv; : > $run/events.tsv
 
+# --- a6: orch-listen drags the run's tab after the orchestrator, silently
+sA=$ORCH_SESSION
+sB=$(rex new orchtest-orchB --json --cwd /tmp | jq -r .session_id)
+runL=$(orch-run-new $repo "orchtest listen drag"); slugL=$(orch_env_get $runL SLUG)
+print "OWNS: -" > $runL/brief-A.md
+orch-worker-start $runL A x 0 0 0 0 >/dev/null 2>&1
+wait_for $runL/events.tsv $'A\tfinished' 15
+winL=$(orch_env_get $runL WINDOW)
+tablabel() { rex window ls -s $1 --json | jq -r --arg w $winL '.windows[] | select(.window_id==$w) | .label'; }
+assert_eq $slugL "$(tablabel $sA)" "tab in A before the drag"
+unset ORCH_SESSION   # a real orchestrator has none: the block alone says where it is
+$BIN/orch-listen $runL > $tmp/listen2 2>&1 &
+lp2=$!
+ownw=$(rex block ls -s $sA --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
+rex window move -s $sA $ownw --to $sB >/dev/null 2>&1
+i=0; while (( i < 80 )) && [[ -z $(tablabel $sB) ]]; do sleep 0.1; i=$((i+1)); done
+assert_eq $slugL "$(tablabel $sB)" "tab followed the orchestrator to B within seconds"
+assert_eq "" "$(tablabel $sA)" "tab left A"
+assert_eq $sB "$(orch_env_get $runL SESSION)" "SESSION snapshot updated"
+kill $lp2 2>/dev/null; sleep 1
+assert_eq 0 "$(pgrep -P $lp2 | wc -l | tr -d ' ')" "no child left after listen dies"
+# only events reached stdout: the 6 events written earlier for this run's worker, nothing from the sync loop
+assert_eq "$(grep -c . $runL/events.tsv)" "$(grep -c . $tmp/listen2)" "listen printed events only"
+export ORCH_SESSION=$sB
 # --- resume
 print "OWNS: a" > $run/brief-A.md
 orch-worker-start $run A x 0 0 0 1 >/dev/null

@@ -1,23 +1,30 @@
 #!/bin/zsh
-# orch-cleanup: remove run dirs untouched for 7 days (not keep-*, not a run any CURRENT.<id> points to).
+# orch-cleanup: remove run dirs untouched for 7 days (not keep-*, not a run any CURRENT.* (or legacy CURRENT) points to).
 # Removes their worktrees, prunes. New runs (ORCH_BLOCK, no SHELL_BLOCK) live in the orchestrator's
 # session: only their tab (WINDOW) is closed, the session is never killed. Old runs (SHELL_BLOCK, or
 # no ORCH_BLOCK/WINDOW) own a job session: it is killed as before. Never deletes branches.
 source ${0:A:h}/_orch-common
 root=$(orch_runs_root)
 [[ -d $root ]] || exit 0
-current=(); for f in $root/CURRENT.*(N); do current+=("$(head -1 $f 2>/dev/null)"); done
+# a run is current when ANY pointer names it: CURRENT.<orchestrator block id> or the legacy single CURRENT
+current=(); for f in $root/CURRENT $root/CURRENT.*(N); do [[ -f $f ]] && current+=("$(head -1 $f 2>/dev/null)"); done
 for d in $root/*(N/); do
   [[ ${d:t} == keep-* ]] && continue
   (( ${current[(Ie)$d]} )) && continue
   [[ -n $(find $d -mtime -7 -print -quit 2>/dev/null) ]] && continue
   project=$(orch_env_get $d PROJECT 2>/dev/null) session=$(orch_env_get $d SESSION 2>/dev/null)
+  windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $d/run.env 2>/dev/null)"})   # one tab per group
+  if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null && (( $#windows )); then
+    # the tab follows the orchestrator first; if that cannot be told (orchestrator gone), close it where it was last seen
+    cur=$($ORCH_BIN/orch-sync-tab $d 2>/dev/null); rc=$?
+    (( rc == 2 )) && { print -u2 -r -- "orch-cleanup: ORCH_SESSION disagrees with the orchestrator block of $d; skipping it"; continue; }
+    [[ $cur == session:* ]] && session=$cur
+  fi
   if [[ -n $project && -d $project ]]; then
     for w in $d/wt-*(N/); do git -C $project worktree remove --force $w >/dev/null 2>&1; done
   fi
-  window=$(orch_env_get $d WINDOW 2>/dev/null)
   if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null; then
-    [[ -n $session && -n $window ]] && rex window close -s $session $window >/dev/null 2>&1
+    if [[ -n $session ]]; then for window in $windows; do rex window close -s $session $window >/dev/null 2>&1; done; fi
   else
     [[ -n $session ]] && rex session kill $session >/dev/null 2>&1
   fi

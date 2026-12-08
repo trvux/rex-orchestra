@@ -1,6 +1,6 @@
 # rex-orchestra — Thiết kế
 
-Ngày: 2026-12-08 · Trạng thái: đã duyệt 2026-12-09 · Sửa 2026-12-09 (bản 2): worker chạy `claude -p`, xem §3b, §5.3, §7, §9b, §11 · Sửa 2026-12-09 (bản 3): một session Rex duy nhất (của Orchestrator), mỗi lần giao việc là một tab tên theo slug, worker là pane trong tab đó; con trỏ run theo session `runs/CURRENT.<id>`; không tên session nào được viết cứng, xem §1, §5.1, §5.2, §5.3
+Ngày: 2026-12-08 · Trạng thái: đã duyệt 2026-12-09 · Sửa 2026-12-09 (bản 2): worker chạy `claude -p`, xem §3b, §5.3, §7, §9b, §11 · Sửa 2026-12-09 (bản 3): một session Rex duy nhất (của Orchestrator), mỗi lần giao việc là một tab tên theo slug, worker là pane trong tab đó; con trỏ run theo session `runs/CURRENT.<id>`; không tên session nào được viết cứng, xem §1, §5.1, §5.2, §5.3 · Sửa 2026-12-09 (bản 4): session luôn suy từ block của Orchestrator ở mỗi lần gọi (kéo sang session khác vẫn đúng); tab của việc đi theo Orchestrator (`orch-sync-tab`, `orch-listen` kiểm mỗi ~3 giây); con trỏ run theo block Orchestrator `runs/CURRENT.<block id>`; khoá `$run/.lock` khi mở worker, xem §5.2
 
 ## 1. Ý định và lý do
 
@@ -76,7 +76,11 @@ Mở Orchestrator → dựng bố cục này tự động. Worker **không** n�
 
 ### 5.2 Mỗi lần giao việc
 - **Không** tạo session Rex mới. Mỗi lần giao việc là một **tab** trong session của Orchestrator, tên tab là slug của việc (vd `auth-run`). Mỗi worker một pane trong tab đó, **label theo vai trò** (vd `A-schema`, `B-api`).
-- Con trỏ run: `runs/CURRENT.<id>` (id của session Orchestrator) chứa đường dẫn thư mục chạy hiện tại. Nhiều phiên `/orchestrate` song song không đè nhau; `orch-layout` và `orch-cleanup` đọc con trỏ của đúng session mình.
+- Con trỏ run: `runs/CURRENT.<id>` (id là **block của Orchestrator**, phần sau `block:`) chứa đường dẫn thư mục chạy hiện tại. Khoá theo block vì block giữ nguyên khi người dùng kéo Orchestrator sang session khác. Nhiều phiên `/orchestrate` song song không đè nhau; `orch-layout` truyền `--follow` đúng file của mình; `orch-cleanup` coi run là hiện hành nếu bất kỳ `CURRENT.*` (kể cả file `CURRENT` cũ) trỏ tới.
+- **Session suy từ block, mỗi lần gọi.** `ORCH_BLOCK` trong `run.env` (mặc định `$REX_BLOCK`) → `rex window ls -s <block>` cho session hiện tại. `SESSION` trong `run.env` chỉ là ảnh chụp lần đồng bộ cuối. `ORCH_SESSION` (dùng trong test) lệch với session suy ra thì script dừng, báo rõ, không chọn một bên.
+- **Tab đi theo Orchestrator.** Kéo window/pane Orchestrator sang session khác giữ nguyên `window_id`/`block_id`, nhưng tab của run ở lại session cũ. `bin/orch-sync-tab <run>` chuyển tab (`rex window move --to`) và cập nhật `SESSION`; `orch-worker-start/resume/cleanup` gọi nó, và `orch-listen` (chạy suốt đời run) chạy nó im lặng nền mỗi ~3 giây, chết cùng `orch-listen`, Rex lỗi tạm thì bỏ qua lượt đó.
+- **Nhóm việc = tab.** `orch-worker-start --group <tên>`: worker cùng nhóm vào cùng một tab tên đó (pane chia lưới xen kẽ right/below, tới ~6 pane/tab); không có `--group` thì tab theo slug của run. `run.env` ghi `WINDOW.<slug nhóm>=…`, nhóm mặc định giữ `WINDOW=`. `orch-sync-tab` và `orch-cleanup` xử lý mọi tab của run.
+- **Khoá khi mở worker.** `orch-worker-start` giữ thư mục `$run/.lock` (mkdir nguyên tử, pid ghi trong đó, khoá của tiến trình đã chết bị chiếm lại, chờ tối đa 60 giây rồi báo lỗi) quanh chọn anchor, tạo tab, ghi `workers.tsv` và `run.env`: hai lệnh song song không đè nhau.
 - Một **thư mục chạy** `runs/<YYYY-MM-DD>-<tên-việc>/` chứa:
   - `map.md` — bản đồ (§6), nguồn dữ liệu cho TUI.
   - `brief-<W>.md` — đề giao cho worker W.
