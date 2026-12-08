@@ -17,6 +17,7 @@ CHECK: <một lệnh shell; exit 0 nghĩa là xong>
 ## Ranh giới
 - Chỉ sửa file trong OWNS. Không sửa PROTECTED, kể cả khi test có vẻ sai: dừng và báo.
 - Commit trên branch hiện tại khi xong. Không push, không merge.
+- Không ghi `Co-Authored-By` (hay trailer đồng tác giả nào) vào commit message.
 - Bị chặn quyền, thiếu thông tin, hay test vô lý → dừng, báo `STATUS: blocked`. Không lách.
 
 ## Xong khi
