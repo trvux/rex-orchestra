@@ -40,6 +40,21 @@ assert_eq $'BROKE\tK\tA' "$out" "broke line names A"
 assert_eq $head_before "$(git -C $run/wt-main rev-parse HEAD)" "broken merge rolled back"
 assert_eq $'A\nB\nX' "$(cat $run/merged.txt)" "merged.txt"
 
+# e1: re-merge after a worker is resumed
+head_before=$(git -C $run/wt-main rev-parse HEAD)
+assert_eq $'UP-TO-DATE\tB' "$(orch-merge $run B)" "re-merge without new commits"
+assert_eq $head_before "$(git -C $run/wt-main rev-parse HEAD)" "up-to-date leaves HEAD"
+print b2 > $run/wt-B/B2.txt && git -C $run/wt-B add . && git -C $run/wt-B -c user.name=w -c user.email=w@w commit -qm b2
+assert_eq $'MERGED\tB' "$(orch-merge $run B)" "re-merge with new commit"
+[[ -f $run/wt-main/B2.txt ]]; assert_eq 0 $? "new commit in wt-main"
+assert_eq 1 "$(grep -cx B $run/merged.txt)" "merged.txt has one B"
+head_before=$(git -C $run/wt-main rev-parse HEAD)
+git -C $run/wt-B rm -q B.txt && git -C $run/wt-B -c user.name=w -c user.email=w@w commit -qm "b breaks check"
+out=$(orch-merge $run B); code=$?
+assert_eq 4 $code "new commit breaks CHECK exit 4"
+assert_eq $'BROKE\tB\tB' "$out" "broke line"
+assert_eq $head_before "$(git -C $run/wt-main rev-parse HEAD)" "rolled back"
+
 print "OWNS: -" > $run/brief-R.md
 FAKE_PLAN= orch-worker-start $run R r 0 0 0 0 >/dev/null
 assert_eq $'SKIP\tR' "$(orch-merge $run R)" "read-only skip"
