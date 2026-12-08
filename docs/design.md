@@ -1,10 +1,10 @@
 # rex-orchestra — Thiết kế
 
-Ngày: 2026-12-08 · Trạng thái: đã duyệt 2026-12-09 · Sửa 2026-12-09 (bản 2): worker chạy `claude -p`, xem §3b, §5.3, §7, §9b, §11
+Ngày: 2026-12-08 · Trạng thái: đã duyệt 2026-12-09 · Sửa 2026-12-09 (bản 2): worker chạy `claude -p`, xem §3b, §5.3, §7, §9b, §11 · Sửa 2026-12-09 (bản 3): một session Rex duy nhất (của Orchestrator), mỗi lần giao việc là một tab tên theo slug, worker là pane trong tab đó; con trỏ run theo session `runs/CURRENT.<id>`; không tên session nào được viết cứng, xem §1, §5.1, §5.2, §5.3
 
 ## 1. Ý định và lý do
 
-Người dùng (fullstack SWE) muốn chỉ giao việc cho **một Orchestrator** — một phiên Claude Code chạy trong pane Rex — và Orchestrator tự chia việc, giao cho các **worker**. Worker là **sub-Claude**: phiên Claude Code thật, chạy trong session/pane Rex riêng, **không phải** subagent (Agent tool) của Claude Code.
+Người dùng (fullstack SWE) muốn chỉ giao việc cho **một Orchestrator** — một phiên Claude Code chạy trong pane Rex — và Orchestrator tự chia việc, giao cho các **worker**. Worker là **sub-Claude**: phiên Claude Code thật, chạy trong pane Rex của một tab riêng cho việc đó (nằm trong session của Orchestrator), **không phải** subagent (Agent tool) của Claude Code.
 
 Vì sao không dùng subagent/workflow có sẵn của Claude Code: chúng là **blackbox** với người giao việc. Người dùng muốn **whitebox** như một techlead/PO nắm việc mình giao: hiểu **cơ chế, mảnh ghép, liên kết, luồng chạy**, quyết định nào được đưa ra và vì sao, cái gì bị bỏ — chứ không chỉ "worker A xong". Đồng thời không bị ngợp: 10 worker không được biến thành một output dài thòng.
 
@@ -75,7 +75,8 @@ Người dùng giao phần "cách làm" cho Claude; A là lựa chọn của Cla
 Mở Orchestrator → dựng bố cục này tự động. Worker **không** nằm ở đây.
 
 ### 5.2 Mỗi lần giao việc
-- Một **session Rex riêng**, tên theo việc (vd `auth-run`). Mỗi worker một pane, **label theo vai trò** (vd `A-schema`, `B-api`).
+- **Không** tạo session Rex mới. Mỗi lần giao việc là một **tab** trong session của Orchestrator, tên tab là slug của việc (vd `auth-run`). Mỗi worker một pane trong tab đó, **label theo vai trò** (vd `A-schema`, `B-api`).
+- Con trỏ run: `runs/CURRENT.<id>` (id của session Orchestrator) chứa đường dẫn thư mục chạy hiện tại. Nhiều phiên `/orchestrate` song song không đè nhau; `orch-layout` và `orch-cleanup` đọc con trỏ của đúng session mình.
 - Một **thư mục chạy** `runs/<YYYY-MM-DD>-<tên-việc>/` chứa:
   - `map.md` — bản đồ (§6), nguồn dữ liệu cho TUI.
   - `brief-<W>.md` — đề giao cho worker W.
@@ -87,12 +88,12 @@ Mở Orchestrator → dựng bố cục này tự động. Worker **không** n�
 2. Orchestrator **bước 0**: có nên chia không? (§8). Không → 1 worker.
 3. Orchestrator viết `map.md` dự kiến (USM + cơ chế) + đề giao từng worker + điểm chấm.
 4. **Người dùng duyệt** kế hoạch (trên TUI/`map.md`). Chưa duyệt → không mở worker.
-5. Orchestrator tạo session việc, mở worker `claude -p` bản gọn (model/effort/trần lượt/trần tiền theo §8) trong pane có label; pane in tiến độ dễ đọc, stream gốc ghi vào `<W>.jsonl`.
+5. Orchestrator mở tab của việc (trong session của mình), mở worker `claude -p` bản gọn (model/effort/trần lượt/trần tiền theo §8) trong pane có label; pane in tiến độ dễ đọc, stream gốc ghi vào `<W>.jsonl`.
 6. Wrapper của worker ghi một dòng vào `events.tsv` khi bắt đầu và khi thoát. Orchestrator chạy Monitor trên `orch-listen` (đọc `events.tsv`) → chỉ thức dậy khi có dòng mới, không poll.
 7. Worker thoát → Orchestrator chạy `orch-verify` (§11). Đạt → sửa thẻ thành `x`, ghi `!` nếu có quyết định/lệch kế hoạch, merge. Không đạt → `--resume` worker kèm lý do, **tối đa 2 lần**; lần 3 → thẻ `[!]`, hỏi người dùng (có thể giao lại cho worker mới với đề viết lại).
 8. Worker có `permission_denials`: **luôn hỏi người dùng** (Orchestrator không tự duyệt thay, kể cả hậu quả thấp); người dùng đồng ý → `--resume` kèm `--allowedTools` đúng thứ đó. Thẻ `[!]` trong lúc chờ.
 9. Merge **tuần tự**, sau mỗi lần merge chạy lại lệnh kiểm của các worker đã merge trên `wt-main`. Hết thẻ của lát → Orchestrator vẽ lại `map.md` thực tế, đánh dấu chỗ khác kế hoạch, bàn giao (§6.3).
-10. Dọn: lần chạy sau xoá thư mục `runs/*` cũ hơn 7 ngày, trừ tên bắt đầu `keep-`. Đóng session việc khi người dùng đã nhận bàn giao.
+10. Dọn: lần chạy sau xoá thư mục `runs/*` cũ hơn 7 ngày, trừ tên bắt đầu `keep-`. Đóng tab của việc (`rex window close`, tên ghi trong `run.env`) khi người dùng đã nhận bàn giao; session của Orchestrator không bị đóng.
 
 ## 6. Bản đồ
 
