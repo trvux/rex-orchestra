@@ -1,7 +1,7 @@
 #!/bin/zsh
 # orch-merge <run> <W>: merge W's branch into the run branch (in wt-main), sequentially.
 # Then re-run CHECK of every worker merged so far; if any breaks, undo this merge.
-#   MERGED<TAB>W (0) · SKIP<TAB>W (0, read-only) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
+#   MERGED<TAB>W (0) · UP-TO-DATE<TAB>W (0, already merged, no new commits) · SKIP<TAB>W (0, read-only) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
 #   FAILED<TAB>W<TAB>reason (5: merge refused for another reason, e.g. untracked file in the way)
 source ${0:A:h}/_orch-common
 (( $# == 2 )) || orch_die "usage: orch-merge <run> <W>"
@@ -11,7 +11,12 @@ wt=$(orch_worker_field $run $W 10)
 if [[ $wt == '-' ]]; then print -r -- "SKIP"$'\t'"$W"; exit 0; fi
 slug=$(orch_env_get $run SLUG) main=$run/wt-main
 touch $run/merged.txt
-grep -qx -- $W $run/merged.txt && orch_die "orch-merge: $W already merged"
+if grep -qx -- $W $run/merged.txt; then
+  # resumed worker may have new commits after its merge: nothing new -> UP-TO-DATE, else merge again
+  if git -C $main merge-base --is-ancestor orch/$slug/$W HEAD 2>/dev/null; then
+    print -r -- "UP-TO-DATE"$'\t'"$W"; exit 0
+  fi
+fi
 [[ -z $(git -C $main status --porcelain --untracked-files=no) ]] || orch_die "orch-merge: wt-main has uncommitted changes"
 
 before=$(git -C $main rev-parse HEAD)
@@ -31,7 +36,8 @@ if ! git -C $main merge -q --no-ff -m "orch: merge $W" orch/$slug/$W >/dev/null 
 fi
 
 broke=()
-for w in ${(f)"$(cat $run/merged.txt)"} $W; do
+prev=(${(f)"$(cat $run/merged.txt)"})
+for w in ${prev:#$W} $W; do
   check=$(orch_brief_field $run/brief-$w.md CHECK)
   [[ -z $check ]] && continue
   (cd $main && timeout 300 zsh -c "$check") > $run/merge-$W-check-$w.log 2>&1 || broke+=($w)
@@ -44,6 +50,6 @@ if (( $#broke )); then
   orch_log $run "merge $W: làm hỏng CHECK của ${(j: :)broke}, đã gỡ merge"
   exit 4
 fi
-print -r -- $W >> $run/merged.txt
+grep -qx -- $W $run/merged.txt || print -r -- $W >> $run/merged.txt
 print -r -- "MERGED"$'\t'"$W"
 orch_log $run "merge $W: xong, CHECK của mọi worker đã merge vẫn đạt"
