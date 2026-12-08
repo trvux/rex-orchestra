@@ -45,4 +45,4 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker: `$RUN/metrics.tsv`.
 
 ## 9. Kết thúc
-Người dùng nhận bàn giao → `rex session kill <SESSION trong $RUN/run.env>`. Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.
+Người dùng nhận bàn giao → `rex window close <WINDOW trong $RUN/run.env>` (đóng tab của việc; session của Orchestrator giữ nguyên, không kill). Hoặc để `bin/orch-cleanup` dọn. Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.
