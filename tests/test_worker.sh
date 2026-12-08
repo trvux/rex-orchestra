@@ -238,12 +238,12 @@ run8=$(orch-run-new $repo "orchtest lockrace")
 # (1) several contenders take over the lock of a dead pid: the critical sections never overlap, every one runs
 mkdir $run8/.lock; print "999999|dead" > $run8/.lock/pid
 crit=$tmp/crit; : > $crit
-for n in 1 2 3 4; do
+for n in 1 2 3 4 5 6; do
   zsh -c '$1/orch-sync-tab --lock $2 $$ && { print "in $$" >> $3; sleep 0.4; print "out $$" >> $3; rm -rf $2/.lock; }' x $BIN $run8 $crit &
   eval "lp$n=$!"
 done
-wait $lp1 $lp2 $lp3 $lp4
-assert_eq "in out in out in out in out" "$(cut -d' ' -f1 $crit | tr '\n' ' ' | sed 's/ $//')" "dead-lock takeover: exactly serialized, nobody lost"
+wait $lp1 $lp2 $lp3 $lp4 $lp5 $lp6
+assert_eq "in out in out in out in out in out in out" "$(cut -d' ' -f1 $crit | tr '\n' ' ' | sed 's/ $//')" "dead-lock takeover: exactly serialized, nobody lost"
 leftovers=($run8/.lock $run8/.lock.dead.*(N)); [[ ! -e $run8/.lock ]] && leftovers=($run8/.lock.dead.*(N))
 assert_eq 0 $#leftovers "no lock or .lock.dead.* left"
 # (2) lock info records "pid|start time" of the owner
