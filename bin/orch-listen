@@ -7,7 +7,12 @@
 source ${0:A:h}/_orch-common
 run=${1:A}
 [[ -f $run/events.tsv ]] || orch_die "orch-listen: no $run/events.tsv"
-( while true; do sleep 3; $ORCH_BIN/orch-sync-tab $run >/dev/null 2>&1; done ) &
+# The loop ends by itself when orch-listen dies (even by SIGKILL: no trap runs then) or the run dir is cleaned up,
+# and never writes to stdout/stderr.
+parent=$$
+( while sleep 3 && kill -0 $parent 2>/dev/null && [[ -f $run/run.env ]]; do
+    $ORCH_BIN/orch-sync-tab $run >/dev/null 2>&1
+  done ) >/dev/null 2>&1 &
 syncpid=$!
 trap 'pkill -P $syncpid 2>/dev/null; kill $syncpid 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
 trap 'exit 143' TERM INT HUP

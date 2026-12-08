@@ -1,6 +1,7 @@
 #!/bin/zsh
 # orch-sync-tab <run>        make every tab of the run (WINDOW, WINDOW.<group>) live in the orchestrator's CURRENT session; prints
 #                            that session id. Silent on success except the id.
+# orch-sync-tab --lock <run> <pid>   take <run>/.lock on behalf of pid (used by orch-worker-start).
 # orch-sync-tab --session [block]   print the session now holding block (default $REX_BLOCK).
 # The session is always derived from the orchestrator block (ORCH_BLOCK in run.env, else $REX_BLOCK):
 # the user may drag the orchestrator to another session at any time. run.env SESSION is only a snapshot
@@ -21,6 +22,45 @@ derive() {
   print -r -- $sid
 }
 
+# --- run lock: <run>/.lock/pid holds "<pid>|<start time of pid>" of the owner (start time guards against pid reuse).
+lock_owner() { print -r -- "$1|$(ps -o lstart= -p $1 2>/dev/null)"; }
+# lock_dead <info>: true when the owner is gone, or the info is missing for > 10 s (owner died between mkdir and write)
+lock_dead() {
+  local info=$1 pid=${1%%|*} age
+  if [[ -z $info ]]; then
+    age=$(( $(date +%s) - $(stat -f %m $run/.lock 2>/dev/null || date +%s) ))
+    (( age > 10 )); return
+  fi
+  kill -0 $pid 2>/dev/null || return 0
+  [[ $(lock_owner $pid) != "$info" ]]   # same pid but another process now
+}
+# lock_take <run> <owner pid>: mkdir is atomic. A dead owner's lock is moved aside (atomic rename) by exactly one
+# process at a time: stealers serialize on <run>/.lock.steal and re-check the owner inside it, so a lock that a
+# faster process has just taken is never moved. Never rm+mkdir.
+lock_take() {
+  local run=$1 owner=$2 n=0 info age
+  until mkdir $run/.lock 2>/dev/null; do
+    info=$(cat $run/.lock/pid 2>/dev/null)
+    if lock_dead "$info"; then
+      if mkdir $run/.lock.steal 2>/dev/null; then
+        info=$(cat $run/.lock/pid 2>/dev/null)
+        if [[ -d $run/.lock ]] && lock_dead "$info" && mv $run/.lock $run/.lock.dead.$$ 2>/dev/null; then rm -rf $run/.lock.dead.$$; fi
+        rmdir $run/.lock.steal 2>/dev/null
+      else   # another stealer is at work; its own marker orphaned (it was killed) after 10 s
+        age=$(( $(date +%s) - $(stat -f %m $run/.lock.steal 2>/dev/null || date +%s) ))
+        (( age > 10 )) && rm -rf $run/.lock.steal
+        sleep 0.05
+      fi
+      continue
+    fi
+    (( ++n > ${LOCK_TRIES:-600} )) && { print -u2 -r -- "orch-sync-tab: cannot take $run/.lock (owner: $info). Remove the directory if nothing is running"; return 1; }
+    sleep 0.1
+  done
+  lock_owner $owner > $run/.lock/pid
+}
+
+# orch-sync-tab --lock <run> <owner pid>: take the run lock for owner (caller releases with rm -rf <run>/.lock)
+if [[ $1 == --lock ]]; then lock_take ${2:A} $3; exit $?; fi
 if [[ $1 == --session ]]; then
   derive ${2:-$REX_BLOCK}; exit $?
 fi
@@ -30,34 +70,48 @@ run=${1:A}
 block=$(orch_env_get $run ORCH_BLOCK); [[ -n $block ]] || block=$REX_BLOCK
 cur=$(derive $block); rc=$?
 (( rc )) && exit $rc
-windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $run/run.env)"})   # WINDOW= and WINDOW.<group>=: every tab of the run
-if (( $#windows )); then
-  # one call: windows of the current session
-  list=$(rex window ls -s $cur --json 2>/dev/null) || { print -u2 -r -- "orch-sync-tab: rex window ls failed for $cur"; exit 1; }
-  print -r -- $list | jq -e '.windows | type == "array"' >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: bad JSON from rex window ls"; exit 1; }
-  for window in $windows; do
-  if ! print -r -- $list | jq -e --arg w $window '[.windows[] | select(.window_id == $w)] | length > 0' >/dev/null 2>&1; then
-    old=$(orch_env_get $run SESSION)
-    if [[ -n $old && $old != $cur ]]; then
+
+# pass <do>: with do=0 only says (0 yes, 1 no, 2 error) whether something must be done; with do=1 does it (under the lock).
+pass() {
+  local do=$1 window list old oldl need=0
+  local windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $run/run.env)"})   # WINDOW= and WINDOW.<group>=: every tab of the run
+  if (( $#windows )); then
+    list=$(rex window ls -s $cur --json 2>/dev/null) || { print -u2 -r -- "orch-sync-tab: rex window ls failed for $cur"; return 2; }
+    print -r -- $list | jq -e '.windows | type == "array"' >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: bad JSON from rex window ls"; return 2; }
+    for window in $windows; do
+      print -r -- $list | jq -e --arg w $window '[.windows[] | select(.window_id == $w)] | length > 0' >/dev/null 2>&1 && continue
+      old=$(orch_env_get $run SESSION)
+      [[ -n $old && $old != $cur ]] || continue
       oldl=$(rex window ls -s $old --json 2>/dev/null) || oldl=
-      if print -r -- $oldl | jq -e --arg w $window '[.windows[]? | select(.window_id == $w)] | length > 0' >/dev/null 2>&1; then
-        rex window move -s $old $window --to $cur >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: rex window move $window $old -> $cur failed"; exit 1; }
-        orch_log $run "tab $window đi theo orchestrator: $old → $cur"
-      fi   # else the tab was closed: nothing to move (orch-worker-start makes a new one)
+      # else the tab was closed: nothing to move (orch-worker-start makes a new one)
+      print -r -- $oldl | jq -e --arg w $window '[.windows[]? | select(.window_id == $w)] | length > 0' >/dev/null 2>&1 || continue
+      need=1
+      (( do )) || continue
+      rex window move -s $old $window --to $cur >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: rex window move $window $old -> $cur failed"; return 2; }
+      orch_log $run "tab $window đi theo orchestrator: $old → $cur"
+    done
+  fi
+  if [[ $(orch_env_get $run SESSION) != $cur ]]; then
+    need=1
+    if (( do )); then
+      if grep -q '^SESSION=' $run/run.env; then sed "s|^SESSION=.*|SESSION=$cur|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
+      else print -r -- "SESSION=$cur" >> $run/run.env; fi
     fi
   fi
-  done
-fi
-# SESSION in run.env = snapshot of the current session (under the run lock unless the caller holds it)
-if [[ $(orch_env_get $run SESSION) != $cur ]]; then
-  if [[ -z $ORCH_LOCK_HELD ]]; then
-    n=0; until mkdir $run/.lock 2>/dev/null; do
-      (( ++n > 300 )) && { print -u2 -r -- "orch-sync-tab: cannot take $run/.lock"; exit 1; }
-      sleep 0.1
-    done
-    trap 'rmdir $run/.lock 2>/dev/null' EXIT
+  (( do )) || return $(( need ? 0 : 1 ))   # 0 = something to do, 1 = nothing, 2 = error (above)
+  return 0
+}
+
+if [[ -n $ORCH_LOCK_HELD ]]; then   # the caller (orch-worker-start) holds the lock
+  pass 1 || exit 1
+else
+  # cheap unlocked look first (the background loop runs this every 3 s); moves and run.env writes only under the lock
+  pass 0; rc=$?
+  (( rc == 2 )) && exit 1
+  if (( rc == 0 )); then
+    lock_take $run $$ || exit 1
+    trap 'rm -rf $run/.lock' EXIT
+    pass 1 || exit 1   # re-reads everything under the lock
   fi
-  if grep -q '^SESSION=' $run/run.env; then sed "s|^SESSION=.*|SESSION=$cur|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
-  else print -r -- "SESSION=$cur" >> $run/run.env; fi
 fi
 print -r -- $cur

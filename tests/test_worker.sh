@@ -26,7 +26,7 @@ ns0=$(nsess); nw0=$(nwin)
 orch-worker-start $run A schema 1 1 1 1 >/dev/null; assert_eq 0 $? "start A"
 win=$(orch_env_get $run WINDOW)
 assert_contains "$win" "window:" "WINDOW recorded"
-assert_eq $((nw0+1)) "$(nwin)" "first worker makes one tab"
+assert_soon $((nw0+1)) "first worker makes one tab" nwin
 assert_eq $slug "$(rex window ls -s $sid --json | jq -r --arg w $win '.windows[] | select(.window_id==$w) | .label')" "tab named by slug"
 row=$(awk -F'\t' '$1=="A"' $run/workers.tsv)
 assert_eq $'sonnet\tlow\tauto\t30\t2' "$(print -r -- $row | cut -f4-8)" "A score row"
@@ -52,9 +52,9 @@ assert_eq "feat: a" "$(git -C $run/wt-A log -1 --format=%s)" "A commit in worktr
 assert_contains "$(cat $run/log.md)" "1/1/1/1" "score logged"
 
 orch-worker-start $run B read 0 0 0 0 >/dev/null; assert_eq 0 $? "start B"
-assert_eq $((nw0+1)) "$(nwin)" "B shares the tab"
+assert_soon $((nw0+1)) "B shares the tab" nwin
 assert_eq $ns0 "$(nsess)" "no new session"
-assert_eq 2 "$(rex block ls -s $sid --json | jq --arg w $win '[.blocks[] | select(.window_id==$w)] | length')" "2 panes for A,B"
+assert_soon 2 "2 panes for A,B" nblocks_in $sid $win
 assert_eq "-" "$(orch_worker_field $run B 10)" "B no worktree"
 assert_eq "$repo" "$(orch_worker_field $run B 9)" "B cwd = project"
 [[ ! -e $run/wt-B ]]; assert_eq 0 $? "no wt-B"
@@ -64,8 +64,8 @@ print "OWNS: c" > $run/brief-C.md
 FAKE_PLAN= orch-worker-start $run C x 0 0 0 2 >/dev/null; assert_eq manual "$(orch_worker_field $run C 6)" "C manual"
 orch-worker-start $run C x 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "duplicate W -> 1"
 wait_for $run/events.tsv $'C\tfinished' 15
-assert_eq 3 "$(rex block ls -s $sid --json | jq --arg w $win '[.blocks[] | select(.window_id==$w)] | length')" "3 panes for A,B,C"
-assert_eq $((nw0+1)) "$(nwin)" "still one tab"
+assert_soon 3 "3 panes for A,B,C" nblocks_in $sid $win
+assert_soon $((nw0+1)) "still one tab" nwin
 assert_eq $ns0 "$(nsess)" "still no new session"
 
 # tab closed by the user -> next worker makes a fresh tab, WINDOW updated
@@ -96,7 +96,7 @@ FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 
 [[ ! -e $run3/wt-A ]]; assert_eq 0 $? "wt-A removed"
 git -C $repo show-ref --quiet refs/heads/orch/$slug3/A; assert_eq 1 $? "branch removed"
 assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv row removed"
-assert_eq $nw "$(nwin)" "no tab left behind"
+assert_soon $nw "no tab left behind" nwin
 FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "read-only rex run fails -> 1"
 [[ ! -e $run3/B.pre ]]; assert_eq 0 $? "B.pre removed"
 assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv empty after B"
@@ -130,7 +130,7 @@ done
 assert_eq $np "$(npanes)" "no pane created"
 FAKE_RUN=createfail PATH=$rex2:$PATH orch-worker-start $run4 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rex run created pane then failed -> 1"
 assert_eq $np "$(npanes)" "orphan pane closed"
-assert_eq $nw "$(nwin)" "orphan tab closed"
+assert_soon $nw "orphan tab closed" nwin
 [[ ! -e $run4/wt-A ]]; assert_eq 0 $? "createfail: wt-A removed"
 
 # rollback failing to remove the worktree says so on stderr
@@ -165,22 +165,22 @@ assert_eq $slug5 "$(winlabel $ORCH_SESSION)" "tab starts in session A"
 wait_for $run5/events.tsv $'A\tfinished' 15
 sA=$ORCH_SESSION
 ownw=$(rex block ls -s $sA --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
-rex window move -s $ORCH_SESSION $ownw --to $sB >/dev/null 2>&1; assert_eq 0 $? "drag orchestrator window to B"
+drag_window $ORCH_SESSION $ownw $sB; assert_eq 0 $? "drag orchestrator window to B"
 err=$(orch-worker-start $run5 B read 0 0 0 0 2>&1 >/dev/null); assert_eq 1 $? "stale ORCH_SESSION -> 1"
 assert_contains "$err" "refusing to pick one" "stale ORCH_SESSION named"
 assert_eq "$slug5" "$(winlabel $ORCH_SESSION)" "tab did not move on refusal"
 export ORCH_SESSION=$sB   # what a stale/hand-set value must be changed to
 orch-worker-start $run5 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start B after drag"
-assert_eq $slug5 "$(winlabel $sB)" "tab now in session B"
-assert_eq "" "$(winlabel $sA)" "tab gone from session A"
+assert_soon $slug5 "tab now in session B" winlabel $sB
+assert_soon "" "tab gone from session A" winlabel $sA
 assert_eq $sB "$(orch_env_get $run5 SESSION)" "run.env SESSION updated"
-assert_eq 2 "$(rex block ls -s $sB --json | jq --arg w $w5 '[.blocks[] | select(.window_id==$w)] | length')" "both panes in the moved tab"
+assert_soon 2 "both panes in the moved tab" nblocks_in $sB $w5
 wait_for $run5/events.tsv $'A\tfinished' 15
 # unset ORCH_SESSION: the block alone decides, and drag back works too
 unset ORCH_SESSION
-rex window move -s $sB $ownw --to $sA >/dev/null 2>&1
+drag_window $sB $ownw $sA; assert_eq 0 $? "drag back to A"
 orch-worker-start $run5 C x 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start C after dragging back"
-assert_eq $slug5 "$(winlabel $sA)" "tab followed back to A"
+assert_soon $slug5 "tab followed back to A" winlabel $sA
 export ORCH_SESSION=$sA
 
 # --- a4: two starts at once on one run -> 2 rows, one tab, 2 panes, no lock left
@@ -194,9 +194,9 @@ pb=$!
 wait $pa; assert_eq 0 $? "parallel start A"; wait $pb; assert_eq 0 $? "parallel start B"
 assert_eq 2 "$(wc -l < $run6/workers.tsv | tr -d ' ')" "parallel: 2 workers.tsv rows"
 assert_eq 2 "$(cut -f2 $run6/workers.tsv | grep -c '^block:')" "parallel: both rows have a block"
-assert_eq $((nw+1)) "$(nwin)" "parallel: one tab"
+assert_soon $((nw+1)) "parallel: one tab" nwin
 w6=$(orch_env_get $run6 WINDOW)
-assert_eq 2 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $w6 '[.blocks[] | select(.window_id==$w)] | length')" "parallel: 2 panes"
+assert_soon 2 "parallel: 2 panes" nblocks_in $ORCH_SESSION $w6
 assert_eq 1 "$(grep -c '^WINDOW=' $run6/run.env)" "parallel: one WINDOW line"
 [[ ! -e $run6/.lock ]]; assert_eq 0 $? "lock removed"
 # lock held by a live process -> bounded wait is not tested; a stale lock (dead pid) is taken over
@@ -212,24 +212,68 @@ orch-worker-start --group "việc B" $run7 B r 0 0 0 0 >/dev/null 2>&1; assert_e
 orch-worker-start --group "việc A" $run7 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A2"
 orch-worker-start $run7 D r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "default group"
 wa=$(orch_env_get $run7 WINDOW.viec-a); wb=$(orch_env_get $run7 WINDOW.viec-b); wd=$(orch_env_get $run7 WINDOW)
-assert_eq $((nw+3)) "$(nwin)" "3 groups -> 3 tabs"
-assert_eq 2 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $wa '[.blocks[] | select(.window_id==$w)] | length')" "group A tab: 2 panes"
-assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $wb '[.blocks[] | select(.window_id==$w)] | length')" "group B tab: 1 pane"
-assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $wd '[.blocks[] | select(.window_id==$w)] | length')" "default tab: 1 pane"
-assert_eq "việc A" "$(rex window ls -s $ORCH_SESSION --json | jq -r --arg w $wa '.windows[] | select(.window_id==$w) | .label')" "tab named by group"
-assert_eq $slug7 "$(rex window ls -s $ORCH_SESSION --json | jq -r --arg w $wd '.windows[] | select(.window_id==$w) | .label')" "default tab named by slug"
+assert_soon $((nw+3)) "3 groups -> 3 tabs" nwin
+assert_soon 2 "group A tab: 2 panes" nblocks_in $ORCH_SESSION $wa
+assert_soon 1 "group B tab: 1 pane" nblocks_in $ORCH_SESSION $wb
+assert_soon 1 "default tab: 1 pane" nblocks_in $ORCH_SESSION $wd
+assert_soon "việc A" "tab named by group" tab_label $ORCH_SESSION $wa
+assert_soon $slug7 "default tab named by slug" tab_label $ORCH_SESSION $wd
 assert_eq $ns "$(nsess)" "groups: no new session"
 orch-worker-start --group $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--group without a name -> 1"
 # all tabs of the run follow a dragged orchestrator
 sB7=$(rex new orchtest-orchG --json --cwd /tmp | jq -r .session_id); sA7=$ORCH_SESSION
 ow=$(rex block ls -s $sA7 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
-rex window move -s $sA7 $ow --to $sB7 >/dev/null 2>&1; export ORCH_SESSION=$sB7
+drag_window $sA7 $ow $sB7; assert_eq 0 $? "drag orchestrator to B7"; export ORCH_SESSION=$sB7
 $BIN/orch-sync-tab $run7 >/dev/null; assert_eq 0 $? "sync after drag"
-assert_eq 3 "$(rex window ls -s $sB7 --json | jq --arg a $wa --arg b $wb --arg d $wd '[.windows[] | select(.window_id==$a or .window_id==$b or .window_id==$d)] | length')" "all 3 tabs moved to B"
+ntabs() { rex window ls -s $sB7 --json | jq --arg a $wa --arg b $wb --arg d $wd '[.windows[] | select(.window_id==$a or .window_id==$b or .window_id==$d)] | length'; }
+assert_soon 3 "all 3 tabs moved to B" ntabs
 # cleanup closes every tab of an old run
 ago=$(date -v-10d +%Y%m%d%H%M); find $run7 -exec touch -h -t $ago {} + 2>/dev/null
 for r in $ORCH_RUNS/*(N/); do [[ $r != $run7 ]] && find $r -exec touch -h -t $(date +%Y%m%d%H%M) {} + 2>/dev/null; done
 rm -f $ORCH_RUNS/CURRENT.*
 orch-cleanup >/dev/null
-assert_eq 0 "$(rex window ls -s $sB7 --json | jq --arg a $wa --arg b $wb --arg d $wd '[.windows[] | select(.window_id==$a or .window_id==$b or .window_id==$d)] | length')" "cleanup closed every tab of the run"
+assert_soon 0 "cleanup closed every tab of the run" ntabs
+# --- d5: lock tests
+run8=$(orch-run-new $repo "orchtest lockrace")
+# (1) several contenders take over the lock of a dead pid: the critical sections never overlap, every one runs
+mkdir $run8/.lock; print "999999|dead" > $run8/.lock/pid
+crit=$tmp/crit; : > $crit
+for n in 1 2 3 4 5 6; do
+  zsh -c '$1/orch-sync-tab --lock $2 $$ && { print "in $$" >> $3; sleep 0.4; print "out $$" >> $3; rm -rf $2/.lock; }' x $BIN $run8 $crit &
+  eval "lp$n=$!"
+done
+wait $lp1 $lp2 $lp3 $lp4 $lp5 $lp6
+assert_eq "in out in out in out in out in out in out" "$(cut -d' ' -f1 $crit | tr '\n' ' ' | sed 's/ $//')" "dead-lock takeover: exactly serialized, nobody lost"
+leftovers=($run8/.lock $run8/.lock.dead.*(N)); [[ ! -e $run8/.lock ]] && leftovers=($run8/.lock.dead.*(N))
+assert_eq 0 $#leftovers "no lock or .lock.dead.* left"
+# (2) lock info records "pid|start time" of the owner
+$BIN/orch-sync-tab --lock $run8 $$; assert_eq 0 $? "take free lock"
+assert_eq "$$" "$(cut -d'|' -f1 $run8/.lock/pid)" "lock records owner pid"
+assert_contains "$(cat $run8/.lock/pid)" "|" "lock records owner start time"
+# a live owner is waited for, then reported (not stolen)
+err=$(LOCK_TRIES=5 $BIN/orch-sync-tab --lock $run8 99999 2>&1); assert_eq 1 $? "live lock not stolen"
+assert_contains "$err" "cannot take" "live lock: clear error"
+rm -rf $run8/.lock
+# (3) same pid, other process (start time differs) = dead owner
+mkdir $run8/.lock; print "$$|Thu Jan  1 00:00:00 1970" > $run8/.lock/pid
+$BIN/orch-sync-tab --lock $run8 $$; assert_eq 0 $? "reused pid is not a live owner"; rm -rf $run8/.lock
+# (4) lock dir without any pid (owner died between mkdir and write): taken once older than 10 s
+mkdir $run8/.lock; touch -t $(date -v-1M +%Y%m%d%H%M) $run8/.lock
+$BIN/orch-sync-tab --lock $run8 $$; assert_eq 0 $? "pid-less old lock taken over"; rm -rf $run8/.lock
+# (5) the sync tool itself takes the lock with its own pid, and a background sync cannot move a tab while a start holds the lock
+print "OWNS: -" > $run8/brief-A.md
+orch-worker-start $run8 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start A (run8)"
+w8=$(orch_env_get $run8 WINDOW); sA8=$ORCH_SESSION
+sB8=$(rex new orchtest-orchL --json --cwd /tmp | jq -r .session_id)
+o8=$(rex block ls -s $sA8 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
+drag_window $sA8 $o8 $sB8; assert_eq 0 $? "drag orchestrator (lock test)"; export ORCH_SESSION=$sB8
+$BIN/orch-sync-tab --lock $run8 $$     # a "start" is mid-way
+$BIN/orch-sync-tab $run8 >/dev/null 2>&1 &
+sp=$!
+sleep 1.5
+assert_eq "$(orch_env_get $run8 SLUG)" "$(tab_label $sA8 $w8)" "tab did not move while the lock is held"
+kill -0 $sp 2>/dev/null; assert_eq 0 $? "sync waits for the lock"
+rm -rf $run8/.lock; wait $sp
+assert_soon "$(orch_env_get $run8 SLUG)" "tab moved after the lock was released" tab_label $sB8 $w8
+[[ ! -e $run8/.lock ]]; assert_eq 0 $? "sync released its lock"
 finish

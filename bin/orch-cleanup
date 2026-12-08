@@ -14,6 +14,7 @@ for d in $root/*(N/); do
   [[ -n $(find $d -mtime -7 -print -quit 2>/dev/null) ]] && continue
   project=$(orch_env_get $d PROJECT 2>/dev/null) session=$(orch_env_get $d SESSION 2>/dev/null)
   windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $d/run.env 2>/dev/null)"})   # one tab per group
+  slug=$(orch_env_get $d SLUG 2>/dev/null)
   if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null && (( $#windows )); then
     # the tab follows the orchestrator first; if that cannot be told (orchestrator gone), close it where it was last seen
     cur=$($ORCH_BIN/orch-sync-tab $d 2>/dev/null); rc=$?
@@ -24,7 +25,22 @@ for d in $root/*(N/); do
     for w in $d/wt-*(N/); do git -C $project worktree remove --force $w >/dev/null 2>&1; done
   fi
   if grep -q '^ORCH_BLOCK=' $d/run.env 2>/dev/null && ! grep -q '^SHELL_BLOCK=' $d/run.env 2>/dev/null; then
-    if [[ -n $session ]]; then for window in $windows; do rex window close -s $session $window >/dev/null 2>&1; done; fi
+    # close a tab only if rex still shows that window id in the session AND its label is the one we gave it
+    # (the user may have closed it and rex reused nothing, or renamed it to something of their own)
+    if (( $#windows )); then
+      wl=$(rex window ls -s $session --json 2>/dev/null)
+      for kv in ${(f)"$(sed -n 's/^\(WINDOW[^=]*\)=\(.*\)/\1 \2/p' $d/run.env)"}; do
+        k=${kv%% *} window=${kv#* }
+        if [[ $k == WINDOW ]]; then want=$slug; else want=$(orch_env_get $d GROUPNAME.${k#WINDOW.}); fi
+        have=$(print -r -- $wl | jq -r --arg w $window '[.windows[]? | select(.window_id == $w) | .label][0] // empty' 2>/dev/null)
+        if [[ -n $want && -n $have && $have == $want ]]; then
+          rex window close -s $session $window >/dev/null 2>&1
+        else
+          if [[ -n $have ]]; then why="label '$have' is not '$want'"; else why="not found in $session (or no label recorded)"; fi
+          print -u2 -r -- "orch-cleanup: not closing $window of ${d:t}: $why"
+        fi
+      done
+    fi
   else
     [[ -n $session ]] && rex session kill $session >/dev/null 2>&1
   fi

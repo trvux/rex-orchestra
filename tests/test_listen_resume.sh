@@ -37,13 +37,31 @@ unset ORCH_SESSION   # a real orchestrator has none: the block alone says where 
 $BIN/orch-listen $runL > $tmp/listen2 2>&1 &
 lp2=$!
 ownw=$(rex block ls -s $sA --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
-rex window move -s $sA $ownw --to $sB >/dev/null 2>&1
+drag_window $sA $ownw $sB; assert_eq 0 $? "drag orchestrator to B"
 i=0; while (( i < 80 )) && [[ -z $(tablabel $sB) ]]; do sleep 0.1; i=$((i+1)); done
 assert_eq $slugL "$(tablabel $sB)" "tab followed the orchestrator to B within seconds"
 assert_eq "" "$(tablabel $sA)" "tab left A"
 assert_eq $sB "$(orch_env_get $runL SESSION)" "SESSION snapshot updated"
-kill $lp2 2>/dev/null; sleep 1
-assert_eq 0 "$(pgrep -P $lp2 | wc -l | tr -d ' ')" "no child left after listen dies"
+# d2: the background loop (a child of listen that is not tail) must be gone after listen stops. A child that is
+# reparented to pid 1 is invisible to pgrep -P, so take its pid BEFORE and ask kill -0 AFTER.
+loop_of() { local p; for p in $(pgrep -P $1); do [[ $(ps -o comm= -p $p) != *tail* ]] && print -r -- $p; done; }
+dead_soon() { local i=0; while (( i < 60 )); do kill -0 $1 2>/dev/null || return 0; sleep 0.1; i=$((i+1)); done; return 1; }
+loop2=$(loop_of $lp2); [[ -n $loop2 ]]; assert_eq 0 $? "found the background loop pid"
+kill $lp2 2>/dev/null
+dead_soon $loop2; assert_eq 0 $? "SIGTERM: loop gone"
+# SIGKILL runs no trap: the loop notices the dead parent itself
+$BIN/orch-listen $runL > $tmp/listen3 2>&1 &
+lp3=$!; sleep 0.5; loop3=$(loop_of $lp3); [[ -n $loop3 ]]; assert_eq 0 $? "loop 3 found"
+kill -9 $lp3 2>/dev/null
+dead_soon $loop3; assert_eq 0 $? "SIGKILL: loop exits by itself"
+assert_eq "" "$(cat $tmp/listen3 | grep -v $'^A\t')" "loop printed nothing but events"
+# run dir cleaned up (run.env gone): the loop stops
+$BIN/orch-listen $runL > $tmp/listen4 2>&1 &
+lp4=$!; sleep 0.5; loop4=$(loop_of $lp4); [[ -n $loop4 ]]; assert_eq 0 $? "loop 4 found"
+mv $runL/run.env $runL/run.env.gone
+dead_soon $loop4; assert_eq 0 $? "run.env gone: loop exits"
+mv $runL/run.env.gone $runL/run.env
+kill $lp4 2>/dev/null
 # only events reached stdout: the 6 events written earlier for this run's worker, nothing from the sync loop
 assert_eq "$(grep -c . $runL/events.tsv)" "$(grep -c . $tmp/listen2)" "listen printed events only"
 export ORCH_SESSION=$sB

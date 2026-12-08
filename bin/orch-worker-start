@@ -15,16 +15,9 @@ run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
 [[ -n $role ]] || orch_die "orch-worker-start: empty role"
 [[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
-# Lock: two starts of the same run must not interleave (anchor choice, tab creation, workers.tsv, run.env).
-# mkdir is atomic; the holder's pid is kept so a lock left by a killed process is detected and taken over.
-n=0
-until mkdir $run/.lock 2>/dev/null; do
-  holder=$(cat $run/.lock/pid 2>/dev/null)
-  if [[ -n $holder ]] && ! kill -0 $holder 2>/dev/null; then rm -rf $run/.lock; continue; fi
-  (( ++n > 600 )) && orch_die "orch-worker-start: cannot take $run/.lock after 60s (another start is stuck? remove the directory if no orch-worker-start is running)"
-  sleep 0.1
-done
-print -r -- $$ > $run/.lock/pid
+# Lock: two starts of the same run (and the background tab sync) must not interleave: anchor choice, tab creation,
+# workers.tsv, run.env, tab moves. Taking/stealing a dead owner's lock is in orch-sync-tab (atomic rename).
+LOCK_TRIES=600 $ORCH_BIN/orch-sync-tab --lock $run $$ || exit 1
 trap 'rm -rf $run/.lock' EXIT
 export ORCH_LOCK_HELD=1
 session=$($ORCH_BIN/orch-sync-tab $run) || exit 1   # session from the orchestrator block; tab dragged along
@@ -110,6 +103,11 @@ if (( newtab )); then
   rex window rename -s $session $nwin $label >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not rename tab $nwin"
   if grep -q "^$gkey=" $run/run.env; then sed "s|^$gkey=.*|$gkey=$nwin|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
   else print -r -- "$gkey=$nwin" >> $run/run.env; fi
+  # tab label as created: orch-cleanup closes a tab only while it still carries this label
+  if [[ $gkey == WINDOW ]]; then : ; else
+    grep -q "^GROUPNAME.${gkey#WINDOW.}=" $run/run.env && sed "s|^GROUPNAME.${gkey#WINDOW.}=.*|GROUPNAME.${gkey#WINDOW.}=$label|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env \
+      || print -r -- "GROUPNAME.${gkey#WINDOW.}=$label" >> $run/run.env
+  fi
   orch_log $run "mở tab $label ($nwin)"
 fi
 awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
