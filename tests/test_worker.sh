@@ -154,4 +154,53 @@ assert_eq "A" "$(cut -f1 $run4/workers.tsv)" "only A's row remains"
 assert_contains "$(orch_worker_field $run4 A 2)" "block:" "A's block still recorded"
 wait_for $run4/events.tsv $'A\tfinished' 15
 assert_eq $ns0 "$(nsess)" "no new session (a4)"
+# --- a2: orchestrator dragged to another session -> the tab follows on the next worker; ORCH_SESSION that lies -> refuse
+osjB=$(rex new orchtest-orchB --json --cwd /tmp); sB=$(print -r -- $osjB | jq -r .session_id)
+run5=$(orch-run-new $repo "orchtest drag"); slug5=$(orch_env_get $run5 SLUG)
+print "OWNS: a.txt" > $run5/brief-A.md; print "OWNS: -" > $run5/brief-B.md; print "OWNS: -" > $run5/brief-C.md
+orch-worker-start $run5 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "start A (run5)"
+w5=$(orch_env_get $run5 WINDOW)
+winlabel() { rex window ls -s $1 --json | jq -r --arg w $w5 '.windows[] | select(.window_id==$w) | .label'; }
+assert_eq $slug5 "$(winlabel $ORCH_SESSION)" "tab starts in session A"
+wait_for $run5/events.tsv $'A\tfinished' 15
+sA=$ORCH_SESSION
+ownw=$(rex block ls -s $sA --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
+rex window move -s $ORCH_SESSION $ownw --to $sB >/dev/null 2>&1; assert_eq 0 $? "drag orchestrator window to B"
+err=$(orch-worker-start $run5 B read 0 0 0 0 2>&1 >/dev/null); assert_eq 1 $? "stale ORCH_SESSION -> 1"
+assert_contains "$err" "refusing to pick one" "stale ORCH_SESSION named"
+assert_eq "$slug5" "$(winlabel $ORCH_SESSION)" "tab did not move on refusal"
+export ORCH_SESSION=$sB   # what a stale/hand-set value must be changed to
+orch-worker-start $run5 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start B after drag"
+assert_eq $slug5 "$(winlabel $sB)" "tab now in session B"
+assert_eq "" "$(winlabel $sA)" "tab gone from session A"
+assert_eq $sB "$(orch_env_get $run5 SESSION)" "run.env SESSION updated"
+assert_eq 2 "$(rex block ls -s $sB --json | jq --arg w $w5 '[.blocks[] | select(.window_id==$w)] | length')" "both panes in the moved tab"
+wait_for $run5/events.tsv $'A\tfinished' 15
+# unset ORCH_SESSION: the block alone decides, and drag back works too
+unset ORCH_SESSION
+rex window move -s $sB $ownw --to $sA >/dev/null 2>&1
+orch-worker-start $run5 C x 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start C after dragging back"
+assert_eq $slug5 "$(winlabel $sA)" "tab followed back to A"
+export ORCH_SESSION=$sA
+
+# --- a4: two starts at once on one run -> 2 rows, one tab, 2 panes, no lock left
+run6=$(orch-run-new $repo "orchtest parallel"); slug6=$(orch_env_get $run6 SLUG)
+print "OWNS: -" > $run6/brief-A.md; print "OWNS: -" > $run6/brief-B.md
+nw=$(nwin)
+$BIN/orch-worker-start $run6 A r 0 0 0 0 >/dev/null 2>&1 &
+pa=$!
+$BIN/orch-worker-start $run6 B r 0 0 0 0 >/dev/null 2>&1 &
+pb=$!
+wait $pa; assert_eq 0 $? "parallel start A"; wait $pb; assert_eq 0 $? "parallel start B"
+assert_eq 2 "$(wc -l < $run6/workers.tsv | tr -d ' ')" "parallel: 2 workers.tsv rows"
+assert_eq 2 "$(cut -f2 $run6/workers.tsv | grep -c '^block:')" "parallel: both rows have a block"
+assert_eq $((nw+1)) "$(nwin)" "parallel: one tab"
+w6=$(orch_env_get $run6 WINDOW)
+assert_eq 2 "$(rex block ls -s $ORCH_SESSION --json | jq --arg w $w6 '[.blocks[] | select(.window_id==$w)] | length')" "parallel: 2 panes"
+assert_eq 1 "$(grep -c '^WINDOW=' $run6/run.env)" "parallel: one WINDOW line"
+[[ ! -e $run6/.lock ]]; assert_eq 0 $? "lock removed"
+# lock held by a live process -> bounded wait is not tested; a stale lock (dead pid) is taken over
+mkdir $run6/.lock; print 999999 > $run6/.lock/pid; print "OWNS: -" > $run6/brief-C.md
+orch-worker-start $run6 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "stale lock taken over"
+[[ ! -e $run6/.lock ]]; assert_eq 0 $? "lock removed after stale takeover"
 finish

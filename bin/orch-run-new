@@ -1,7 +1,7 @@
 #!/bin/zsh
 # orch-run-new <project-dir> <job title...> -> prints the run dir.
-# Creates run dir, run branch orch/<slug> + worktree wt-main, CURRENT.<session id> pointer. No new Rex session:
-# the run uses the orchestrator's session (ORCH_SESSION, else the session holding $REX_BLOCK); its
+# Creates run dir, run branch orch/<slug> + worktree wt-main, CURRENT.<orchestrator block id> pointer. No new Rex session:
+# the run uses the session holding $REX_BLOCK now (ORCH_SESSION, if set, must agree); its
 # tab is made by the first orch-worker-start.
 source ${0:A:h}/_orch-common
 (( $# >= 2 )) || orch_die "usage: orch-run-new <project-dir> <job title>"
@@ -13,11 +13,9 @@ project=$(git -C $project rev-parse --show-toplevel)
 [[ -z $(git -C $project status --porcelain --untracked-files=no) ]] \
   || orch_die "orch-run-new: $project has uncommitted changes; commit or stash first"
 
-sid=${ORCH_SESSION:-}
-if [[ -z $sid && $REX_BLOCK == block:* ]]; then
-  sid=$(rex window ls -s $REX_BLOCK --json 2>/dev/null | jq -r '.session_id // empty' 2>/dev/null)
-fi
-[[ $sid == session:* ]] || orch_die "orch-run-new: cannot tell the orchestrator session (set ORCH_SESSION or run inside Rex)"
+# session = the one holding the orchestrator block right now (never trusted from a stored value)
+[[ $REX_BLOCK == block:* ]] || orch_die "orch-run-new: cannot tell the orchestrator (run inside Rex: REX_BLOCK unset)"
+sid=$($ORCH_BIN/orch-sync-tab --session $REX_BLOCK) || exit 1
 
 root=$(orch_runs_root)
 run=$root/${project:t}-$(date +%F)-$slug
@@ -41,6 +39,6 @@ print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost
   print -r -- "BRANCH=$branch"
   print -r -- "BASE=$base"
 } > $run/run.env
-print -r -- $run > $root/CURRENT.${sid#session:}   # pointer per orchestrator session
+print -r -- $run > $root/CURRENT.${REX_BLOCK#block:}   # pointer per orchestrator block (survives a drag to another session)
 orch_log $run "tạo lần chạy $slug cho ${project:t} (base ${base[1,7]})"
 print -r -- $run

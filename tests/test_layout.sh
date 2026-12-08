@@ -19,7 +19,7 @@ sj1=$json; sj2=$(rex new orchtest-layout2 --json --cwd /tmp)
 sid2=$(print -r -- $sj2 | jq -r .session_id); blk2=$(print -r -- $sj2 | jq -r '.initial_windows[0].block_ids[0]')
 r1=$(ORCH_SESSION=$sid REX_BLOCK=$blk $BIN/orch-run-new $repo "orchtest alpha")
 r2=$(ORCH_SESSION=$sid2 REX_BLOCK=$blk2 $BIN/orch-run-new $repo "orchtest bravo")
-[[ $r1 != $r2 && -f $ORCH_RUNS/CURRENT.${sid#session:} && -f $ORCH_RUNS/CURRENT.${sid2#session:} ]]; assert_eq 0 $? "two pointers"
+[[ $r1 != $r2 && -f $ORCH_RUNS/CURRENT.${blk#block:} && -f $ORCH_RUNS/CURRENT.${blk2#block:} ]]; assert_eq 0 $? "two pointers"
 orch-layout $blk >/dev/null; orch-layout $blk2 >/dev/null
 sleep 2
 u1=$(rex block ls -s $sid --json | jq -r '.blocks[] | select(.label=="map-usm") | .block_id')

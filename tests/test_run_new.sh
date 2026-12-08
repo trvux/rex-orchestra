@@ -18,7 +18,7 @@ repo=$(mk_repo)
 run=$(orch-run-new $repo "orchtest Làm Auth"); code=$?
 assert_eq 0 $code "exit 0"
 assert_contains "$run" "/repo-$(date +%F)-orchtest-lam-auth" "run dir name"
-assert_eq "$run" "$(cat $ORCH_RUNS/CURRENT.${ORCH_SESSION#session:})" "CURRENT.<session id>"
+assert_eq "$run" "$(cat $ORCH_RUNS/CURRENT.${REX_BLOCK#block:})" "CURRENT.<orchestrator block id>"
 [[ ! -e $ORCH_RUNS/CURRENT ]]; assert_eq 0 $? "no shared CURRENT"
 assert_eq $ORCH_SESSION "$(orch_env_get $run SESSION)" "SESSION = orchestrator session"
 assert_eq $REX_BLOCK "$(orch_env_get $run ORCH_BLOCK)" "ORCH_BLOCK"
@@ -55,9 +55,19 @@ assert_eq $ns0 "$(nsess)" "still no new session"
 # two orchestrator sessions -> two separate pointers
 osj2=$(rex new orchtest-orch2 --json --cwd /tmp)
 sidB=$(print -r -- $osj2 | jq -r .session_id)
+BLKB=$(print -r -- $osj2 | jq -r '.initial_windows[0].block_ids[0]')
 runA2=$(orch-run-new $repo "orchtest ptr one")
-runB=$(ORCH_SESSION=$sidB REX_BLOCK=$(print -r -- $osj2 | jq -r '.initial_windows[0].block_ids[0]') $BIN/orch-run-new $repo "orchtest ptr two")
-assert_eq $runA2 "$(cat $ORCH_RUNS/CURRENT.${ORCH_SESSION#session:})" "session 1 pointer"
-assert_eq $runB "$(cat $ORCH_RUNS/CURRENT.${sidB#session:})" "session 2 pointer"
+runB=$(ORCH_SESSION=$sidB REX_BLOCK=$BLKB $BIN/orch-run-new $repo "orchtest ptr two")
+assert_eq $runA2 "$(cat $ORCH_RUNS/CURRENT.${REX_BLOCK#block:})" "session 1 pointer"
+assert_eq $runB "$(cat $ORCH_RUNS/CURRENT.${BLKB#block:})" "session 2 pointer"
 assert_eq 2 "$(ls $ORCH_RUNS | grep -c '^CURRENT\.')" "two pointer files"
+# a1: ORCH_SESSION that disagrees with the session holding the block -> refuse, create nothing
+n_before=$(ls $ORCH_RUNS | wc -l)
+err=$(ORCH_SESSION=$sidB $BIN/orch-run-new $repo "orchtest liar" 2>&1 >/dev/null); code=$?
+assert_eq 1 $code "ORCH_SESSION mismatch -> 1"
+assert_contains "$err" "refusing to pick one" "mismatch says why"
+assert_eq $n_before "$(ls $ORCH_RUNS | wc -l)" "mismatch creates nothing"
+# a1: session comes from the block, not from ORCH_SESSION: unset it and the block still decides
+runD=$(env -u ORCH_SESSION $BIN/orch-run-new $repo "orchtest derived")
+assert_eq $ORCH_SESSION "$(orch_env_get $runD SESSION)" "SESSION derived from REX_BLOCK"
 finish

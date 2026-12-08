@@ -8,18 +8,30 @@ run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
 [[ -n $role ]] || orch_die "orch-worker-start: empty role"
 [[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
+# Lock: two starts of the same run must not interleave (anchor choice, tab creation, workers.tsv, run.env).
+# mkdir is atomic; the holder's pid is kept so a lock left by a killed process is detected and taken over.
+n=0
+until mkdir $run/.lock 2>/dev/null; do
+  holder=$(cat $run/.lock/pid 2>/dev/null)
+  if [[ -n $holder ]] && ! kill -0 $holder 2>/dev/null; then rm -rf $run/.lock; continue; fi
+  (( ++n > 600 )) && orch_die "orch-worker-start: cannot take $run/.lock after 60s (another start is stuck? remove the directory if no orch-worker-start is running)"
+  sleep 0.1
+done
+print -r -- $$ > $run/.lock/pid
+trap 'rm -rf $run/.lock' EXIT
+export ORCH_LOCK_HELD=1
+session=$($ORCH_BIN/orch-sync-tab $run) || exit 1   # session from the orchestrator block; tab dragged along
 awk -F'\t' -v w=$W '$1==w{f=1} END{exit !f}' $run/workers.tsv && orch_die "orch-worker-start: $W already started"
 score=$($ORCH_BIN/orch-score "$@") || exit 1
 s=(${(ps:\t:)score})
 model=$s[1] effort=$s[2] perm=$s[3] turns=$s[4] budget=$s[5]
-session=$(orch_env_get $run SESSION) project=$(orch_env_get $run PROJECT)
+project=$(orch_env_get $run PROJECT)
 slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)   # orch/<slug>/main
 
 # Tab of this run (WINDOW in run.env) lives in the orchestrator's session. Live panes of the tab are
 # read from rex; only a successful `rex block ls` with valid JSON counts, any other failure aborts
 # (never open a pane on a guess).
 window=$(orch_env_get $run WINDOW)
-[[ -n $session ]] || orch_die "orch-worker-start: run.env has no SESSION"
 list=$(rex block ls -s $session --json 2>/dev/null) || orch_die "orch-worker-start: rex block ls failed for session $session"
 print -r -- $list | jq -e '.blocks | type == "array"' >/dev/null 2>&1 || orch_die "orch-worker-start: rex block ls gave invalid JSON for session $session"
 live=()

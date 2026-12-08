@@ -1,9 +1,16 @@
 #!/bin/zsh
 # orch-listen <run>: follow events.tsv from the start, print lines of this run's workers only.
-# Meant for the Monitor tool: one line per event, flushed. Never polls Rex.
+# Meant for the Monitor tool: one line per event, flushed. Every line on stdout wakes the orchestrator,
+# so the only thing printed is events. A silent background loop (every ~3 s) keeps the run's tab in the
+# orchestrator's current session (orch-sync-tab) after the user drags the orchestrator elsewhere; it dies
+# with orch-listen and a Rex hiccup just skips that round.
 source ${0:A:h}/_orch-common
 run=${1:A}
 [[ -f $run/events.tsv ]] || orch_die "orch-listen: no $run/events.tsv"
+( while true; do sleep 3; $ORCH_BIN/orch-sync-tab $run >/dev/null 2>&1; done ) &
+syncpid=$!
+trap 'pkill -P $syncpid 2>/dev/null; kill $syncpid 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
+trap 'exit 143' TERM INT HUP
 tail -n +1 -F $run/events.tsv 2>/dev/null | while IFS= read -r line; do
   w=${line%%$'\t'*}
   # re-read workers.tsv each line: workers started later are seen
