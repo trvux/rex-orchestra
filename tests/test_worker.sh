@@ -11,13 +11,23 @@ FAKE_RESULT=$'STATUS: done\nSUMMARY: made a\nDECISIONS:\nTEST: true -> exit 0\nC
 EOF
 export FAKE_PLAN=$tmp/plan
 
+osj=$(rex new orchtest-orch --json --cwd /tmp)
+export ORCH_SESSION=$(print -r -- $osj | jq -r .session_id)
+export REX_BLOCK=$(print -r -- $osj | jq -r '.initial_windows[0].block_ids[0]')
+nsess() { rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length'; }
+nwin() { rex window ls -s $ORCH_SESSION --json | jq '.windows | length'; }
 repo=$(cd $(mk_repo) && pwd -P)
 run=$(orch-run-new $repo "orchtest worker")
 sid=$(orch_env_get $run SESSION); slug=$(orch_env_get $run SLUG)
 print "OWNS: a.txt" > $run/brief-A.md
 print "OWNS: -" > $run/brief-B.md
 
+ns0=$(nsess); nw0=$(nwin)
 orch-worker-start $run A schema 1 1 1 1 >/dev/null; assert_eq 0 $? "start A"
+win=$(orch_env_get $run WINDOW)
+assert_contains "$win" "window:" "WINDOW recorded"
+assert_eq $((nw0+1)) "$(nwin)" "first worker makes one tab"
+assert_eq $slug "$(rex window ls -s $sid --json | jq -r --arg w $win '.windows[] | select(.window_id==$w) | .label')" "tab named by slug"
 row=$(awk -F'\t' '$1=="A"' $run/workers.tsv)
 assert_eq $'sonnet\tlow\tauto\t30\t2' "$(print -r -- $row | cut -f4-8)" "A score row"
 assert_eq "${run:A}/wt-A" "$(print -r -- $row | cut -f9)" "A cwd = worktree"
@@ -42,6 +52,9 @@ assert_eq "feat: a" "$(git -C $run/wt-A log -1 --format=%s)" "A commit in worktr
 assert_contains "$(cat $run/log.md)" "1/1/1/1" "score logged"
 
 orch-worker-start $run B read 0 0 0 0 >/dev/null; assert_eq 0 $? "start B"
+assert_eq $((nw0+1)) "$(nwin)" "B shares the tab"
+assert_eq $ns0 "$(nsess)" "no new session"
+assert_eq 2 "$(rex block ls -s $sid --json | jq --arg w $win '[.blocks[] | select(.window_id==$w)] | length')" "2 panes for A,B"
 assert_eq "-" "$(orch_worker_field $run B 10)" "B no worktree"
 assert_eq "$repo" "$(orch_worker_field $run B 9)" "B cwd = project"
 [[ ! -e $run/wt-B ]]; assert_eq 0 $? "no wt-B"
@@ -51,34 +64,43 @@ print "OWNS: c" > $run/brief-C.md
 FAKE_PLAN= orch-worker-start $run C x 0 0 0 2 >/dev/null; assert_eq manual "$(orch_worker_field $run C 6)" "C manual"
 orch-worker-start $run C x 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "duplicate W -> 1"
 wait_for $run/events.tsv $'C\tfinished' 15
+assert_eq 3 "$(rex block ls -s $sid --json | jq --arg w $win '[.blocks[] | select(.window_id==$w)] | length')" "3 panes for A,B,C"
+assert_eq $((nw0+1)) "$(nwin)" "still one tab"
+assert_eq $ns0 "$(nsess)" "still no new session"
 
-# anchor dead (SHELL_BLOCK gone, no live worker block) -> new anchor pane, worker still opens
+# tab closed by the user -> next worker makes a fresh tab, WINDOW updated
 run2=$(orch-run-new $repo "orchtest dead anchor")
-sid2=$(orch_env_get $run2 SESSION); slug2=$(orch_env_get $run2 SLUG)
-print "OWNS: a.txt" > $run2/brief-A.md
-sed -i '' 's|^SHELL_BLOCK=.*|SHELL_BLOCK=block:deadbeef|' $run2/run.env
-orch-worker-start $run2 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "dead anchor -> start ok"
-nb=$(orch_env_get $run2 SHELL_BLOCK)
-assert_contains "$nb" "block:" "SHELL_BLOCK replaced"
-assert_not_contains "$nb" deadbeef "SHELL_BLOCK not the dead one"
-assert_contains "$(orch_worker_field $run2 A 2)" "block:" "A block recorded (dead anchor)"
+slug2=$(orch_env_get $run2 SLUG)
+print "OWNS: a.txt" > $run2/brief-A.md; print "OWNS: -" > $run2/brief-B.md
+orch-worker-start $run2 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "start A (run2)"
+w1=$(orch_env_get $run2 WINDOW)
 wait_for $run2/events.tsv $'A\tfinished' 15
+rex window close -s $sid $w1 >/dev/null 2>&1
+orch-worker-start $run2 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "tab closed -> start ok"
+w2=$(orch_env_get $run2 WINDOW)
+assert_contains "$w2" "window:" "WINDOW replaced"
+[[ $w2 != $w1 ]]; assert_eq 0 $? "WINDOW is a new tab"
+assert_eq $slug2 "$(rex window ls -s $sid --json | jq -r --arg w $w2 '.windows[] | select(.window_id==$w) | .label')" "new tab named by slug"
+assert_contains "$(orch_worker_field $run2 B 2)" "block:" "B block recorded (new tab)"
 
 # rex run fails -> only this call's leftovers removed, retry works
 run3=$(orch-run-new $repo "orchtest rollback")
-sid3=$(orch_env_get $run3 SESSION); slug3=$(orch_env_get $run3 SLUG)
+slug3=$(orch_env_get $run3 SLUG)
 print "OWNS: a.txt" > $run3/brief-A.md; print "OWNS: -" > $run3/brief-B.md
 realrex=$(command -v rex); shim=$(mk_tmp)
 print -r -- '#!/bin/sh
-[ "$1" = run ] && [ -n "$FAIL_RUN" ] && [ -z "$_N" ] && { for a; do [ "$a" = -b ] && exit 1; done; }
+[ "$1" = run ] && [ -n "$FAIL_RUN" ] && exit 1
 exec '$realrex' "$@"' > $shim/rex; chmod +x $shim/rex
+nw=$(nwin)
 FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "rex run fails -> 1"
 [[ ! -e $run3/wt-A ]]; assert_eq 0 $? "wt-A removed"
 git -C $repo show-ref --quiet refs/heads/orch/$slug3/A; assert_eq 1 $? "branch removed"
 assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv row removed"
+assert_eq $nw "$(nwin)" "no tab left behind"
 FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 B read 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "read-only rex run fails -> 1"
 [[ ! -e $run3/B.pre ]]; assert_eq 0 $? "B.pre removed"
 assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv empty after B"
 orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "retry A ok"
 wait_for $run3/events.tsv $'A\tfinished' 15
+assert_eq $ns0 "$(nsess)" "no new session at the end"
 finish

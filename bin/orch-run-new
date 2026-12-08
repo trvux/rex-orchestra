@@ -1,6 +1,8 @@
 #!/bin/zsh
 # orch-run-new <project-dir> <job title...> -> prints the run dir.
-# Creates run dir, run branch orch/<slug> + worktree wt-main, job Rex session, CURRENT pointer.
+# Creates run dir, run branch orch/<slug> + worktree wt-main, CURRENT pointer. No new Rex session:
+# the run uses the orchestrator's session (ORCH_SESSION, else the session holding $REX_BLOCK); its
+# tab is made by the first orch-worker-start.
 source ${0:A:h}/_orch-common
 (( $# >= 2 )) || orch_die "usage: orch-run-new <project-dir> <job title>"
 project=${1:A}; shift
@@ -10,6 +12,12 @@ git -C $project rev-parse --show-toplevel >/dev/null 2>&1 || orch_die "orch-run-
 project=$(git -C $project rev-parse --show-toplevel)
 [[ -z $(git -C $project status --porcelain --untracked-files=no) ]] \
   || orch_die "orch-run-new: $project has uncommitted changes; commit or stash first"
+
+sid=${ORCH_SESSION:-}
+if [[ -z $sid && $REX_BLOCK == block:* ]]; then
+  sid=$(rex window ls -s $REX_BLOCK --json 2>/dev/null | jq -r '.session_id // empty' 2>/dev/null)
+fi
+[[ $sid == session:* ]] || orch_die "orch-run-new: cannot tell the orchestrator session (set ORCH_SESSION or run inside Rex)"
 
 root=$(orch_runs_root)
 run=$root/${project:t}-$(date +%F)-$slug
@@ -25,18 +33,9 @@ print -r -- "# $slug"$'\n'"--- lát 1"$'\n\n'"## @cơ chế" > $run/map.md
 : > $run/log.md; : > $run/workers.tsv; : > $run/events.tsv
 print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost_usd\tinput_tokens\toutput_tokens\tcache_read\tcache_create\tsession_id' > $run/metrics.tsv
 
-json=$(rex new $slug --json --cwd $project) || { orch_die "orch-run-new: rex new failed"; }
-sid=$(print -r -- $json | jq -r .session_id)
-shell=$(print -r -- $json | jq -r '.initial_windows[0].block_ids[0] // empty')
-# verify the shell pane really exists (it once vanished right after `rex new`); else open a fresh one
-if [[ -z $shell ]] || ! rex block ls -s $sid --json 2>/dev/null | jq -e --arg b $shell '[.. | objects | select(.block_id? == $b)] | length > 0' >/dev/null; then
-  print -u2 "orch-run-new: shell pane '$shell' not found in $sid; opening a new one"
-  shell=$(rex run -s $sid --json --label anchor -c $project -- zsh -i | jq -r '.block_ids[0] // empty')
-  [[ $shell == block:* ]] || { rex session kill $sid >/dev/null 2>&1; git -C $project worktree remove --force $run/wt-main 2>/dev/null; git -C $project branch -D $branch >/dev/null 2>&1; rm -rf $run; orch_die "orch-run-new: no shell pane in $sid"; }
-fi
 {
   print -r -- "SESSION=$sid"
-  print -r -- "SHELL_BLOCK=$shell"
+  print -r -- "ORCH_BLOCK=$REX_BLOCK"
   print -r -- "PROJECT=$project"
   print -r -- "SLUG=$slug"
   print -r -- "BRANCH=$branch"

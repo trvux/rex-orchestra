@@ -1,6 +1,6 @@
 #!/bin/zsh
 # orch-worker-start <run> <W> <role> <C1> <C2> <C3> <C4>
-# Scores the worker, makes its worktree (C4>0), opens a labelled pane in the job session running
+# Scores the worker, makes its worktree (C4>0), opens a labelled pane in the run's tab (tab created for the first worker) running
 # orch-worker-exec. Requires <run>/brief-<W>.md. Prints the block id.
 source ${0:A:h}/_orch-common
 (( $# == 7 )) || orch_die "usage: orch-worker-start <run> <W> <role> C1 C2 C3 C4"
@@ -15,25 +15,20 @@ model=$s[1] effort=$s[2] perm=$s[3] turns=$s[4] budget=$s[5]
 session=$(orch_env_get $run SESSION) project=$(orch_env_get $run PROJECT)
 slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)   # orch/<slug>/main
 
-# orch_block_alive <session> <block>: 0 alive, 1 gone, 2 cannot tell (rex error)
-orch_block_alive() {
-  local out; out=$(rex block ls -s $1 --json 2>/dev/null) || return 2
-  print -r -- $out | jq -e --arg b $2 '[.. | objects | select(.block_id? == $b)] | length > 0' >/dev/null
-}
-# anchor = last worker's block, else SHELL_BLOCK; the real pane may be gone, so check against rex
-anchor= cand=($(awk -F'\t' '$2 ~ /^block:/ {print $2}' $run/workers.tsv | tail -r) $(orch_env_get $run SHELL_BLOCK))
-for c in $cand; do
-  orch_block_alive $session $c; r=$?
-  (( r == 2 )) && orch_die "orch-worker-start: rex block ls failed for session $session"
-  (( r == 0 )) && { anchor=$c; break; }
+# Tab of this run (WINDOW in run.env) lives in the orchestrator's session. Live panes of the tab are
+# read from rex; only a successful `rex block ls` with valid JSON counts, any other failure aborts
+# (never open a pane on a guess).
+window=$(orch_env_get $run WINDOW)
+[[ -n $session ]] || orch_die "orch-worker-start: run.env has no SESSION"
+list=$(rex block ls -s $session --json 2>/dev/null) || orch_die "orch-worker-start: rex block ls failed for session $session"
+print -r -- $list | jq -e '.blocks | type == "array"' >/dev/null 2>&1 || orch_die "orch-worker-start: rex block ls gave invalid JSON for session $session"
+live=()
+[[ -n $window ]] && live=(${(f)"$(print -r -- $list | jq -r --arg w $window '.blocks[] | select(.window_id == $w) | .block_id')"})
+# anchor = newest worker pane still in the tab, else any pane of the tab; none -> new tab
+anchor=
+for c in $(awk -F'\t' '$2 ~ /^block:/ {print $2}' $run/workers.tsv | tail -r) $live; do
+  (( ${live[(Ie)$c]} )) && { anchor=$c; break; }
 done
-if [[ -z $anchor ]]; then   # no live pane: open a fresh shell pane and make it the new SHELL_BLOCK
-  ajson=$(rex run -s $session --json --label anchor -c $project -- zsh -i) || orch_die "orch-worker-start: cannot open anchor pane in $session"
-  anchor=$(print -r -- $ajson | jq -r '.block_ids[0]')
-  [[ $anchor == block:* ]] || orch_die "orch-worker-start: anchor pane has no block id"
-  sed "s|^SHELL_BLOCK=.*|SHELL_BLOCK=$anchor|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
-  orch_log $run "pane gốc mất, mở pane anchor mới $anchor"
-fi
 
 if (( $4 > 0 )); then
   wt=$run/wt-$W cwd=$run/wt-$W
@@ -54,16 +49,44 @@ inner="${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} -- ${(q)prompt}; exec z
 rollback() {
   awk -F'\t' -v w=$W '$1!=w' $run/workers.tsv > $run/workers.tsv.tmp && mv $run/workers.tsv.tmp $run/workers.tsv
   if (( $4 > 0 )); then
-    git -C $project worktree remove --force $wt 2>/dev/null
-    git -C $project branch -D orch/$slug/$W >/dev/null 2>&1
+    git -C $project worktree remove --force $wt >/dev/null || print -u2 "orch-worker-start: warning: git worktree remove $wt failed"
+    git -C $project branch -D orch/$slug/$W >/dev/null || print -u2 "orch-worker-start: warning: git branch -D orch/$slug/$W failed"
   else
     rm -f $run/$W.pre
   fi
 }
-json=$(rex run -s $session -b $anchor --split=right --focus=false --json --label "$W-$role" -c $cwd \
-  -- env $envs zsh -c $inner)
+newtab=0
+if [[ -n $anchor ]]; then
+  (( $#live % 2 )) && dir=right || dir=below   # grid: alternate right/below as the tab fills
+  json=$(rex run -s $session -b $anchor --split=$dir --focus=false --json --label "$W-$role" -c $cwd \
+    -- env $envs zsh -c $inner 2>/dev/null); rc=$?
+else
+  newtab=1
+  json=$(rex run -s $session --focus=false --json --label "$W-$role" -c $cwd \
+    -- env $envs zsh -c $inner 2>/dev/null); rc=$?
+fi
 block=$(print -r -- $json | jq -r '.block_ids[0] // empty' 2>/dev/null)
-if [[ $block != block:* ]]; then rollback "$@"; orch_die "orch-worker-start: rex run failed; rolled back $W"; fi
+nwin=$(print -r -- $json | jq -r '.window_id // empty' 2>/dev/null)
+bad=0
+(( rc != 0 )) && bad=1
+[[ $block != block:* ]] && bad=1
+(( newtab )) && [[ $nwin != window:* ]] && bad=1
+if (( bad )); then
+  # rex may have made the pane before failing: close it so it does not run on a removed cwd
+  if [[ $block == block:* ]]; then
+    rex block close -s $session $block >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not close orphan pane $block"
+  fi
+  if (( newtab )) && [[ $nwin == window:* ]]; then
+    rex window close -s $session $nwin >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not close orphan tab $nwin"
+  fi
+  rollback "$@"; orch_die "orch-worker-start: rex run failed; rolled back $W"
+fi
+if (( newtab )); then
+  rex window rename -s $session $nwin $slug >/dev/null 2>&1 || print -u2 "orch-worker-start: warning: could not rename tab $nwin"
+  if grep -q '^WINDOW=' $run/run.env; then sed "s|^WINDOW=.*|WINDOW=$nwin|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env
+  else print -r -- "WINDOW=$nwin" >> $run/run.env; fi
+  orch_log $run "mở tab $slug ($nwin)"
+fi
 awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
   && mv $run/workers.tsv.tmp $run/workers.tsv
 orch_log $run "mở worker $W ($role): điểm $1/$2/$3/$4 → $model $effort $perm, tối đa $turns lượt \$$budget, cwd ${cwd:t} (claude -p --permission-mode $perm --permission-prompts none)"
