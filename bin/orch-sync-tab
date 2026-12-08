@@ -74,17 +74,27 @@ cur=$(derive $block); rc=$?
 # pass <do>: with do=0 only says (0 yes, 1 no, 2 error) whether something must be done; with do=1 does it (under the lock).
 pass() {
   local do=$1 window list old oldl need=0
-  local windows=(${(f)"$(sed -n 's/^WINDOW[^=]*=//p' $run/run.env)"})   # WINDOW= and WINDOW.<group>=: every tab of the run
+  local kv k want have windows=() keys=()
+  for kv in ${(f)"$(sed -n 's/^\(WINDOW[^=]*\)=\(.*\)/\1 \2/p' $run/run.env)"}; do keys+=(${kv%% *}); windows+=(${kv#* }); done   # WINDOW= and WINDOW.<group>=: every tab of the run
   if (( $#windows )); then
     list=$(rex window ls -s $cur --json 2>/dev/null) || { print -u2 -r -- "orch-sync-tab: rex window ls failed for $cur"; return 2; }
     print -r -- $list | jq -e '.windows | type == "array"' >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: bad JSON from rex window ls"; return 2; }
+    local i=0
     for window in $windows; do
+      k=$keys[++i]
       print -r -- $list | jq -e --arg w $window '[.windows[] | select(.window_id == $w)] | length > 0' >/dev/null 2>&1 && continue
       old=$(orch_env_get $run SESSION)
       [[ -n $old && $old != $cur ]] || continue
       oldl=$(rex window ls -s $old --json 2>/dev/null) || oldl=
       # else the tab was closed: nothing to move (orch-worker-start makes a new one)
       print -r -- $oldl | jq -e --arg w $window '[.windows[]? | select(.window_id == $w)] | length > 0' >/dev/null 2>&1 || continue
+      # move only a tab that still carries the label we gave it (same check as orch-cleanup)
+      if [[ $k == WINDOW ]]; then want=$(orch_env_get $run SLUG); else want=$(orch_env_get $run GROUPNAME.${k#WINDOW.}); fi
+      have=$(print -r -- $oldl | jq -r --arg w $window '[.windows[]? | select(.window_id == $w) | .label][0] // empty' 2>/dev/null)
+      if [[ -z $want || $have != $want ]]; then
+        (( do )) && print -u2 -r -- "orch-sync-tab: not moving $window: label '$have' is not '$want'"
+        continue
+      fi
       need=1
       (( do )) || continue
       rex window move -s $old $window --to $cur >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: rex window move $window $old -> $cur failed"; return 2; }
