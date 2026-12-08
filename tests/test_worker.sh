@@ -233,6 +233,42 @@ for r in $ORCH_RUNS/*(N/); do [[ $r != $run7 ]] && find $r -exec touch -h -t $(d
 rm -f $ORCH_RUNS/CURRENT.*
 orch-cleanup >/dev/null
 assert_soon 0 "cleanup closed every tab of the run" ntabs
+# --- e3: --size N -> even grid (C=round(sqrt(1.5N)) columns, R=ceil(N/C) rows); no --size -> old behaviour
+spread() { # session window -> max/min pane area, rounded to 2 decimals (empty if the pane count is off)
+  rex window inspect -s $1 $2 --json | jq -r '[.. | objects | select(has("block_id") and has("rect")) | .rect | (.[2]*.[3])] | if length == 0 or min <= 0 then "" else (((max/min)*100|round)/100) end'
+}
+grid_test() { # N spread-limit
+  local n=$1 lim=$2 r w i
+  r=$(orch-run-new $repo "orchtest grid$n")
+  for i in {1..$n}; do print "OWNS: -" > $r/brief-W$i.md; done
+  for i in {1..$n}; do
+    orch-worker-start --size $n --group g $r W$i r 0 0 0 0 >/dev/null 2>&1 || { assert_eq 0 1 "grid $n: start W$i"; return; }
+  done
+  w=$(orch_env_get $r WINDOW.g)
+  assert_eq $n "$(orch_env_get $r SIZE.g)" "grid $n: SIZE recorded"
+  assert_soon $n "grid $n: $n panes" nblocks_in $ORCH_SESSION $w
+  local sp; sp=$(spread $ORCH_SESSION $w)
+  [[ -n $sp ]] && (( sp <= lim )); assert_eq 0 $? "grid $n: spread $sp <= $lim"
+}
+grid_test 6 1.3
+grid_test 12 1.3
+grid_test 7 2
+orch-worker-start --size 0 $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--size 0 -> 1"
+orch-worker-start --size 101 $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--size 101 -> 1"
+orch-worker-start --size x $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--size x -> 1"
+orch-worker-start --size $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--size without a number -> 1"
+# no --size: old behaviour, no SIZE recorded, right pane count
+run9=$(orch-run-new $repo "orchtest nosize")
+for i in 1 2 3 4 5; do print "OWNS: -" > $run9/brief-W$i.md; orch-worker-start --group g $run9 W$i r 0 0 0 0 >/dev/null 2>&1; done
+w9=$(orch_env_get $run9 WINDOW.g)
+assert_eq "" "$(orch_env_get $run9 SIZE.g)" "no --size: no SIZE recorded"
+assert_soon 5 "no --size: 5 panes" nblocks_in $ORCH_SESSION $w9
+# --size on a later worker of a tab made without it is ignored
+print "OWNS: -" > $run9/brief-W6.md; orch-worker-start --size 6 --group g $run9 W6 r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "late --size ignored, start ok"
+assert_eq "" "$(orch_env_get $run9 SIZE.g)" "late --size: still no SIZE"
+assert_soon 6 "late --size: 6 panes" nblocks_in $ORCH_SESSION $w9
+# worker prompt forbids co-author trailers and commands outside the project
+assert_contains "$(cat $ORCH_BIN/orch-worker-start 2>/dev/null || cat $BIN/orch-worker-start)" "Không ghi Co-Authored-By" "prompt forbids Co-Authored-By"
 # --- d5: lock tests
 run8=$(orch-run-new $repo "orchtest lockrace")
 # (1) several contenders take over the lock of a dead pid: the critical sections never overlap, every one runs
