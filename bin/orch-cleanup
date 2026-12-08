@@ -1,0 +1,19 @@
+#!/bin/zsh
+# orch-cleanup: remove run dirs untouched for 7 days (not keep-*, not the CURRENT run).
+# Removes their worktrees, prunes, kills their job session if alive. Never deletes branches.
+source ${0:A:h}/_orch-common
+root=$(orch_runs_root)
+[[ -d $root ]] || exit 0
+current=$(head -1 $root/CURRENT 2>/dev/null)
+for d in $root/*(N/); do
+  [[ ${d:t} == keep-* || $d == $current ]] && continue
+  [[ -n $(find $d -mtime -7 -print -quit 2>/dev/null) ]] && continue
+  project=$(orch_env_get $d PROJECT 2>/dev/null) session=$(orch_env_get $d SESSION 2>/dev/null)
+  if [[ -n $project && -d $project ]]; then
+    for w in $d/wt-*(N/); do git -C $project worktree remove --force $w >/dev/null 2>&1; done
+  fi
+  [[ -n $session ]] && rex session kill $session >/dev/null 2>&1
+  rm -rf $d
+  [[ -n $project && -d $project ]] && git -C $project worktree prune
+  print -r -- "REMOVED"$'\t'"$d"
+done

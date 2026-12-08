@@ -1,0 +1,39 @@
+#!/bin/zsh
+# orch-merge <run> <W>: merge W's branch into the run branch (in wt-main), sequentially.
+# Then re-run CHECK of every worker merged so far; if any breaks, undo this merge.
+#   MERGED<TAB>W (0) · SKIP<TAB>W (0, read-only) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
+source ${0:A:h}/_orch-common
+(( $# == 2 )) || orch_die "usage: orch-merge <run> <W>"
+run=${1:A} W=$2
+wt=$(orch_worker_field $run $W 10)
+[[ -n $wt ]] || orch_die "orch-merge: $W not in workers.tsv"
+if [[ $wt == '-' ]]; then print -r -- "SKIP"$'\t'"$W"; exit 0; fi
+slug=$(orch_env_get $run SLUG) main=$run/wt-main
+touch $run/merged.txt
+grep -qx -- $W $run/merged.txt && orch_die "orch-merge: $W already merged"
+[[ -z $(git -C $main status --porcelain --untracked-files=no) ]] || orch_die "orch-merge: wt-main has uncommitted changes"
+
+before=$(git -C $main rev-parse HEAD)
+if ! git -C $main merge -q --no-ff -m "orch: merge $W" orch/$slug/$W >/dev/null 2>&1; then
+  files=(${(f)"$(git -C $main diff --name-only --diff-filter=U)"})
+  git -C $main merge --abort 2>/dev/null || git -C $main reset -q --hard $before
+  print -r -- "CONFLICT"$'\t'"$W"$'\t'"${(j: :)files}"
+  orch_log $run "merge $W: CONFLICT ở ${(j: :)files}, cần người dùng"
+  exit 2
+fi
+
+broke=()
+for w in ${(f)"$(cat $run/merged.txt)"} $W; do
+  check=$(orch_brief_field $run/brief-$w.md CHECK)
+  [[ -z $check ]] && continue
+  (cd $main && timeout 300 zsh -c "$check") > $run/merge-$W-check-$w.log 2>&1 || broke+=($w)
+done
+if (( $#broke )); then
+  git -C $main reset -q --hard $before
+  print -r -- "BROKE"$'\t'"$W"$'\t'"${(j: :)broke}"
+  orch_log $run "merge $W: làm hỏng CHECK của ${(j: :)broke}, đã gỡ merge"
+  exit 4
+fi
+print -r -- $W >> $run/merged.txt
+print -r -- "MERGED"$'\t'"$W"
+orch_log $run "merge $W: xong, CHECK của mọi worker đã merge vẫn đạt"
