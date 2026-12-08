@@ -162,16 +162,55 @@ func usm(m *mapfmt.Map, W int, sel string) []string {
 	return parts
 }
 
-func grid(m *mapfmt.Map, W int, sel *mapfmt.Card) string {
-	var lanes []*mapfmt.Column
-	var found *mapfmt.Column
+// Layout is the card order of the usm grid, shared by drawing and navigation.
+type Layout struct {
+	Lanes  []*mapfmt.Column
+	Found  []*mapfmt.Card     // foundation row cards
+	HasF   bool               // a foundation column exists
+	Blocks [][][]*mapfmt.Card // [slice][row][lane]; nil = empty cell
+}
+
+// LayoutOf computes the grid layout of m (nil map -> empty layout).
+func LayoutOf(m *mapfmt.Map) Layout {
+	var l Layout
+	if m == nil {
+		return l
+	}
 	for _, c := range m.Cols {
 		if c.Name == mapfmt.Foundation {
-			found = c
+			l.Found, l.HasF = c.Cards, true
 		} else {
-			lanes = append(lanes, c)
+			l.Lanes = append(l.Lanes, c)
 		}
 	}
+	for s := range m.Slices {
+		per := make([][]*mapfmt.Card, len(l.Lanes))
+		rows := 0
+		for i, c := range l.Lanes {
+			for _, card := range c.Cards {
+				if card.Slice == s {
+					per[i] = append(per[i], card)
+				}
+			}
+			rows = max(rows, len(per[i]))
+		}
+		blk := make([][]*mapfmt.Card, rows)
+		for r := range blk {
+			blk[r] = make([]*mapfmt.Card, len(l.Lanes))
+			for i := range l.Lanes {
+				if r < len(per[i]) {
+					blk[r][i] = per[i][r]
+				}
+			}
+		}
+		l.Blocks = append(l.Blocks, blk)
+	}
+	return l
+}
+
+func grid(m *mapfmt.Map, W int, sel *mapfmt.Card) string {
+	lay := LayoutOf(m)
+	lanes := lay.Lanes
 	n := max(1, len(lanes))
 	cw := max((W-(n-1))/n, 4)
 	gap := sDim.Render("│")
@@ -197,9 +236,9 @@ func grid(m *mapfmt.Map, W int, sel *mapfmt.Card) string {
 	out = append(out, strings.Join(hs, " "))
 	out = append(out, sDim.Render(strings.Repeat("─", W)))
 
-	if found != nil {
+	if lay.HasF {
 		var fs []string
-		for _, k := range found.Cards {
+		for _, k := range lay.Found {
 			fs = append(fs, cell(k, min(W-12, 40)))
 		}
 		out = append(out, sDim.Render(mapfmt.Foundation+" ")+strings.Join(fs, "  "))
@@ -214,21 +253,11 @@ func grid(m *mapfmt.Map, W int, sel *mapfmt.Card) string {
 		} else {
 			out = append(out, sDim.Render(label))
 		}
-		per := make([][]*mapfmt.Card, len(lanes))
-		rows := 0
-		for i, c := range lanes {
-			for _, card := range c.Cards {
-				if card.Slice == s {
-					per[i] = append(per[i], card)
-				}
-			}
-			rows = max(rows, len(per[i]))
-		}
-		for r := 0; r < rows; r++ {
+		for _, row := range lay.Blocks[s] {
 			var line []string
-			for i := range lanes {
-				if r < len(per[i]) {
-					line = append(line, cell(per[i][r], cw))
+			for _, card := range row {
+				if card != nil {
+					line = append(line, cell(card, cw))
 				} else {
 					line = append(line, strings.Repeat(" ", cw))
 				}
