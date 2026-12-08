@@ -8,7 +8,7 @@ run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
 [[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
 awk -F'\t' -v w=$W '$1==w{f=1} END{exit !f}' $run/workers.tsv && orch_die "orch-worker-start: $W already started"
-score=$(orch-score "$@") || exit 1
+score=$($ORCH_BIN/orch-score "$@") || exit 1
 s=(${(ps:\t:)score})
 model=$s[1] effort=$s[2] perm=$s[3] turns=$s[4] budget=$s[5]
 session=$(orch_env_get $run SESSION) project=$(orch_env_get $run PROJECT)

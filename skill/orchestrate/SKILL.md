@@ -30,11 +30,11 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 
 ## 6. Chạy
 1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
-2. `bin/orch-worker-start $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong. `bin/orchmap/orchmap set $RUN/map.md <id> '~'`.
+2. `bin/orch-worker-start $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong. `bin/orch-map set $RUN/map.md <id> '~'`.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
 1. `bin/orch-verify $RUN W` (in từng dòng check). **Đây là thứ quyết định, không phải lời worker.**
-2. **Đạt hết:** đọc `$RUN/result-W.md` phần trên `---` thôi. `orchmap set … <id> x`. Với mỗi DECISIONS lệch kế hoạch: `orchmap note … <id> "<1 dòng>"`. Rồi `bin/orch-merge $RUN W`:
+2. **Đạt hết:** đọc `$RUN/result-W.md` phần trên `---` thôi. `bin/orch-map set $RUN/map.md <id> x`. Với mỗi DECISIONS lệch kế hoạch: `bin/orch-map note $RUN/map.md <id> "<1 dòng>"`. Rồi `bin/orch-merge $RUN W`:
    - `MERGED` → mở worker nào đang chờ thẻ này.
    - `CONFLICT` / `BROKE` → thẻ `!`, note lý do, hỏi người dùng. Không tự gỡ conflict.
 3. **`denials` FAIL:** thẻ `!`, note "cần quyền: …", hỏi người dùng đúng lệnh bị chặn. Người dùng đồng ý → `bin/orch-worker-resume $RUN W --allow '<Tool(pattern)>' -- "Đã cho quyền <…>. Làm tiếp."`. Từ chối → bàn cách khác.

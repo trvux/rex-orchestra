@@ -1,0 +1,8 @@
+#!/bin/zsh
+# orch-map <orchmap args...>: run orchmap/orchmap, building it first if missing or stale.
+# e.g. orch-map set <run>/map.md <id> x · orch-map note <run>/map.md <id> "text"
+src=${0:A:h:h}/orchmap
+if [[ ! -x $src/orchmap || -n $(find $src -name '*.go' -newer $src/orchmap -print -quit) ]]; then
+  (cd $src && go build -o orchmap .) >&2 || { print -u2 "orch-map: go build failed"; exit 1; }
+fi
+exec $src/orchmap "$@"

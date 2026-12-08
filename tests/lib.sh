@@ -1,7 +1,8 @@
 # Shared test helpers. Source from tests/test_*.sh (zsh).
 ROOT=${0:A:h:h}
 BIN=$ROOT/bin
-export PATH=$BIN:$PATH
+# bin/ is NOT on PATH: scripts must call siblings by $ORCH_BIN, like in real use. Tests call bin/x via these wrappers.
+for _s in $BIN/orch-*(N); do eval "${_s:t}() { $_s \"\$@\" }"; done
 export ORCH_CLAUDE=$ROOT/tests/fake-claude
 T_PASS=0
 T_FAIL=0
