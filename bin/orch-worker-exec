@@ -20,6 +20,11 @@ row=$(awk -F'\t' -v w=$W '$1==w' $run/workers.tsv)
 fld() { orch_worker_field $run $W $1; }   # awk keeps empty columns
 model=$(fld 4) effort=$(fld 5) perm=$(fld 6) turns=$(fld 7) budget=$(fld 8) cwd=$(fld 9)
 
+# Program Status Protocol (OSC 7501): tell Rex what this worker is doing. Never fails the run, never touches stdout otherwise.
+rstatus() { # state msg
+  { printf '\033]7501;state=%s:app=orch:msg=%s\033\\' "$1" "$(printf %s "${2[1,80]}" | base64 | tr -d '\n')"; } 2>/dev/null || true
+  return 0
+}
 n=$(( $(awk -F'\t' -v w=$W '$1==w && $2=="started"' $run/events.tsv | wc -l) + 1 ))
 log=$run/$W.$n.jsonl
 print -r -- "$W"$'\tstarted\t'"$n" >> $run/events.tsv
@@ -32,6 +37,8 @@ cmd=(${ORCH_CLAUDE:-claude} -p "$prompt"
 [[ -n $resume ]] && cmd+=(--resume $resume)
 (( $#allow )) && cmd+=(--allowedTools $allow)   # variadic: keep last
 
+role=$(orch_worker_field $run $W 3 2>/dev/null); role=${role:-worker}
+rstatus working "$W: $role (lần $n)"
 print -P "%B[$W lần $n]%b $model/$effort · tối đa $turns lượt, \$$budget · $perm"
 cd $cwd || orch_die "orch-worker-exec: cannot cd $cwd"
 $cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
@@ -60,4 +67,16 @@ else
   subtype=no_result denials=0
 fi
 print -r -- "$W"$'\tfinished\t'"$n"$'\t'"$subtype"$'\texit='"$code"$'\tdenials='"$denials" >> $run/events.tsv
+{
+  rstate=done rmsg=$(sed -n 's/^SUMMARY:[[:space:]]*//p' $run/result-$W.md | head -1)
+  rstat=$(sed -n 's/^STATUS:[[:space:]]*//p' $run/result-$W.md | head -1)
+  if (( ${denials:-0} > 0 )); then
+    rstate=blocked
+    rmsg="cần quyền: $(print -r -- $res | jq -r '[.permission_denials[]? | (.tool_input.command // .tool_input.file_path // .tool_name // "")] | first // ""' 2>/dev/null)"
+  elif [[ $subtype == error_max_turns ]]; then rstate=blocked rmsg="hết lượt"
+  elif [[ $subtype != success || $code != 0 ]]; then rstate=blocked rmsg="lỗi: $subtype exit=$code"
+  elif [[ $rstat != done* ]]; then rstate=blocked rmsg="${rstat:-không rõ}: $rmsg"
+  fi
+  rstatus $rstate "${rmsg:-$W xong}"
+} 2>/dev/null || true
 print -r -- "--- xong lần $n ($subtype). Pane giữ lại để xem; orchestrator sẽ kiểm. ---"
