@@ -43,6 +43,9 @@ var (
 	ErrNoCard    = errors.New("no card with that #id")
 	ErrBadStatus = errors.New("status must be one of ' ', '~', 'x', '!'")
 	cardRe       = regexp.MustCompile(`^- \[(.)\] (.*)$`)
+	idRe         = regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9_-]*$`) // "#12" stays text
+	workerRe     = regexp.MustCompile(`^@[A-Z][A-Za-z0-9_-]*$`)    // "@mention" stays text
+	depRe        = regexp.MustCompile(`^<[A-Za-z][A-Za-z0-9_-]*$`) // "<script>" stays text
 )
 
 // Parse reads a map.md. Unknown lines are ignored; it never fails on content.
@@ -57,8 +60,19 @@ func Parse(r io.Reader) (*Map, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for n := 0; sc.Scan(); n++ {
-		line := sc.Text()
+		line := strings.TrimRight(sc.Text(), "\r")
 		t := strings.TrimSpace(line)
+		if section == "mech" {
+			// the mechanism diagram is opaque: only another "## @" header leaves it
+			switch {
+			case strings.HasPrefix(t, "## @workers"):
+				section = "skip"
+			case strings.HasPrefix(t, "## @"):
+			case t != "":
+				m.Mech = append(m.Mech, line)
+			}
+			continue
+		}
 		switch {
 		case strings.HasPrefix(t, "# "):
 			m.Title = strings.TrimPrefix(t, "# ")
@@ -80,13 +94,7 @@ func Parse(r io.Reader) (*Map, error) {
 			last = nil
 			continue
 		}
-		switch section {
-		case "skip":
-			continue
-		case "mech":
-			if t != "" {
-				m.Mech = append(m.Mech, line)
-			}
+		if section == "skip" {
 			continue
 		}
 		if strings.HasPrefix(t, "---") {
@@ -128,11 +136,11 @@ func parseCard(t string) *Card {
 	var words []string
 	for _, w := range strings.Fields(body) {
 		switch {
-		case len(w) > 1 && w[0] == '@':
+		case c.Worker == "" && workerRe.MatchString(w):
 			c.Worker = w[1:]
-		case len(w) > 1 && w[0] == '<':
+		case c.Dep == "" && depRe.MatchString(w):
 			c.Dep = w[1:]
-		case len(w) > 1 && w[0] == '#':
+		case c.ID == "" && idRe.MatchString(w):
 			c.ID = w[1:]
 		default:
 			words = append(words, w)
@@ -142,24 +150,18 @@ func parseCard(t string) *Card {
 	return c
 }
 
-// cardLine returns the line index of the card with the given id, outside non-card sections.
-func cardLine(lines []string, id string) int {
-	section := ""
-	for i, l := range lines {
-		t := strings.TrimSpace(l)
-		switch {
-		case strings.HasPrefix(t, "## @"):
-			section = "other"
-			continue
-		case strings.HasPrefix(t, "## "):
-			section = ""
-			continue
-		}
-		if section != "" {
-			continue
-		}
-		if c := parseCard(t); c != nil && c.ID == id {
-			return i
+// cardLine returns the line index of the first card with the given id, as Parse sees it,
+// so a card hidden from the view (inside the diagram, before any column) is never edited.
+func cardLine(src []byte, id string) int {
+	m, err := ParseBytes(src)
+	if err != nil {
+		return -1
+	}
+	for _, c := range m.Cols {
+		for _, k := range c.Cards {
+			if k.ID == id {
+				return k.Line
+			}
 		}
 	}
 	return -1
@@ -171,7 +173,7 @@ func SetStatus(src []byte, id string, status rune) ([]byte, error) {
 		return nil, ErrBadStatus
 	}
 	lines := strings.Split(string(src), "\n")
-	i := cardLine(lines, id)
+	i := cardLine(src, id)
 	if i < 0 {
 		return nil, fmt.Errorf("%w: #%s", ErrNoCard, id)
 	}
@@ -185,7 +187,7 @@ func SetStatus(src []byte, id string, status rune) ([]byte, error) {
 // AddNote inserts "  ! note" after card #id and its existing note lines.
 func AddNote(src []byte, id string, note string) ([]byte, error) {
 	lines := strings.Split(string(src), "\n")
-	i := cardLine(lines, id)
+	i := cardLine(src, id)
 	if i < 0 {
 		return nil, fmt.Errorf("%w: #%s", ErrNoCard, id)
 	}
@@ -194,6 +196,9 @@ func AddNote(src []byte, id string, note string) ([]byte, error) {
 		k++
 	}
 	note = strings.ReplaceAll(note, "\n", " ")
+	if strings.HasSuffix(lines[i], "\r") {
+		note += "\r"
+	}
 	out := append([]string{}, lines[:k]...)
 	out = append(out, "  ! "+note)
 	out = append(out, lines[k:]...)

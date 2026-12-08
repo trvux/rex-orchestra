@@ -144,3 +144,40 @@ func TestAddNoteUnknown(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+// review #1 findings
+func TestMechIsOpaque(t *testing.T) {
+	m, _ := Parse(strings.NewReader("# t\n## A\n- [ ] a #a\n## @cơ chế\n# not title\n## not a column\n- [ ] #b not a card\n"))
+	if m.Title != "t" || len(m.Cols) != 1 || len(m.Mech) != 3 {
+		t.Errorf("title %q cols %d mech %q", m.Title, len(m.Cols), m.Mech)
+	}
+	if _, err := SetStatus([]byte("## @cơ chế\n- [ ] #b x\n"), "b", 'x'); !errors.Is(err, ErrNoCard) {
+		t.Errorf("card in mech editable: %v", err)
+	}
+}
+
+func TestTokens(t *testing.T) {
+	m, _ := Parse(strings.NewReader("## A\n- [ ] #a fix issue #12 for @mention <script> @B <dep1 #b\n"))
+	c := m.Cols[0].Cards[0]
+	if c.ID != "a" || c.Worker != "B" || c.Dep != "dep1" || c.Text != "fix issue #12 for @mention <script> #b" {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestCardOutsideColumnNotEditable(t *testing.T) {
+	src := []byte("- [ ] x #a\n## A\n")
+	m, _ := ParseBytes(src)
+	if len(m.Cols) != 1 || len(m.Cols[0].Cards) != 0 {
+		t.Errorf("%+v", m.Cols)
+	}
+	if _, err := SetStatus(src, "a", 'x'); !errors.Is(err, ErrNoCard) {
+		t.Errorf("parse drops it but set edits it: %v", err)
+	}
+}
+
+func TestAddNoteCRLF(t *testing.T) {
+	out, err := AddNote([]byte("## A\r\n- [ ] a #a\r\n"), "a", "hi")
+	if err != nil || string(out) != "## A\r\n- [ ] a #a\r\n  ! hi\r\n" {
+		t.Errorf("%q %v", out, err)
+	}
+}
