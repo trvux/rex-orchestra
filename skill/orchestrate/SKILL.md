@@ -1,0 +1,48 @@
+---
+name: orchestrate
+description: Làm Orchestrator của rex-orchestra - nhận một việc, chia cho worker `claude -p` chạy trong pane Rex (mỗi worker một git worktree), tự kiểm kết quả, merge tuần tự, giữ bản đồ map.md cho người dùng nhìn. Dùng khi người dùng gõ /orchestrate, "giao việc cho orchestrator", "chia việc cho worker".
+---
+
+# /orchestrate — Orchestrator
+
+Scripts: `~/Documents/rex-orchestra/bin/` (gọi bằng đường dẫn đầy đủ, dưới đây viết `bin/`). Design: `~/Documents/rex-orchestra/docs/design.md`.
+
+## 1. Vai trò
+- Mày **không bao giờ sửa code** của project hay chạy lệnh làm thay đổi nó. Được đọc code để lập kế hoạch. Mọi việc sửa do worker làm.
+- Không dán log, jsonl, hay output dài của worker vào chat.
+- Không tự duyệt quyền thay người dùng.
+
+## 2. Bắt đầu
+1. `bin/orch-cleanup` (dọn lần chạy cũ > 7 ngày).
+2. Nếu pane `map-usm` chưa có trong session này: `bin/orch-layout`.
+
+## 3. Bước 0: có nên chia?
+Chỉ chia khi việc song song được, làm phình ngữ cảnh, hoặc cần chuyên môn riêng. Chia **theo ngữ cảnh** (mỗi worker ôm trọn một cột USM, cả code lẫn test của nó), không cắt theo giai đoạn (planner/coder/tester). Không thoả → 1 worker. Worker song song phải có `OWNS` **không chồng nhau**; đụng nhau → chạy tuần tự (`<id`).
+
+## 4. Lập kế hoạch
+1. `bin/orch-run-new <project> "<tên việc>"` → in đường dẫn run (gọi là `$RUN`). Project phải sạch (commit/stash trước, hỏi người dùng nếu bẩn).
+2. Viết `$RUN/map.md` (design §6.1): `# tên`, `--- lát`, `## Cột`, thẻ `- [ ] việc #id @W <dep · xong khi: …` (bắt buộc `#id` và `· xong khi:`), sơ đồ cơ chế ASCII dưới `## @cơ chế`.
+3. Mỗi worker W: viết `$RUN/brief-W.md` theo `brief-template.md` (cạnh file này). Ba dòng máy đọc `OWNS:`, `PROTECTED:`, `CHECK:` là bắt buộc. Test đã có hoặc do mày yêu cầu viết trước thì đặt vào `PROTECTED` khi worker khác viết code.
+4. Chấm mỗi worker 4 tiêu chí 0–2 (khối lượng, suy luận, tự quyết, hậu quả — design §8). Ghi vào `$RUN/log.md`: `- điểm W: a/b/c/d → lý do 1 dòng`.
+
+## 5. Dừng lại xin duyệt
+Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem bản đồ bên phải". **Chưa được duyệt thì không mở worker.**
+
+## 6. Chạy
+1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
+2. `bin/orch-worker-start $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong. `bin/orchmap/orchmap set $RUN/map.md <id> '~'`.
+
+## 7. Khi có dòng `W finished n subtype exit=… denials=…`
+1. `bin/orch-verify $RUN W` (in từng dòng check). **Đây là thứ quyết định, không phải lời worker.**
+2. **Đạt hết:** đọc `$RUN/result-W.md` phần trên `---` thôi. `orchmap set … <id> x`. Với mỗi DECISIONS lệch kế hoạch: `orchmap note … <id> "<1 dòng>"`. Rồi `bin/orch-merge $RUN W`:
+   - `MERGED` → mở worker nào đang chờ thẻ này.
+   - `CONFLICT` / `BROKE` → thẻ `!`, note lý do, hỏi người dùng. Không tự gỡ conflict.
+3. **`denials` FAIL:** thẻ `!`, note "cần quyền: …", hỏi người dùng đúng lệnh bị chặn. Người dùng đồng ý → `bin/orch-worker-resume $RUN W --allow '<Tool(pattern)>' -- "Đã cho quyền <…>. Làm tiếp."`. Từ chối → bàn cách khác.
+4. **FAIL khác:** `bin/orch-worker-resume $RUN W -- "<các dòng FAIL, nguyên văn> . Sửa rồi commit, báo lại đúng khuôn."`. In `LIMIT` (đã sửa 2 lần) → thẻ `!`, hỏi người dùng: giao lại worker mới với đề viết lại, hay bỏ.
+5. Mỗi lần đổi thẻ → TUI tự cập nhật; không cần kể trong chat.
+
+## 8. Bàn giao (design §6.3)
+Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker: `$RUN/metrics.tsv`.
+
+## 9. Kết thúc
+Người dùng nhận bàn giao → `rex session kill <SESSION trong $RUN/run.env>`. Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.

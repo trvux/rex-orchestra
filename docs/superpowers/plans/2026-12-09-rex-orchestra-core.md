@@ -20,7 +20,7 @@
 - Worker command (`$ORCH_CLAUDE` overrides `claude`):
   `claude -p "<prompt>" --model M --effort E --max-turns T --max-budget-usd B --permission-mode P --permission-prompts none --strict-mcp-config --disable-slash-commands --setting-sources project --no-chrome --output-format stream-json --verbose [--resume SID] [--allowedTools …]`. Never `--bare`, never `--worktree`.
 - Score → `model effort perm turns budget`: 0–2 `haiku low` 15 0.5 · 3–4 `sonnet low` 30 2 · 5–6 `sonnet medium` 50 4 · 7–8 `sonnet high` 80 6; perm `auto`, consequence 2 → `manual`. Never opus/max.
-- Worker branch `orch/<slug>/<W>` in worktree `<run>/wt-<W>`, from run branch `orch/<slug>` (worktree `<run>/wt-main`). Consequence 0 → no worktree, cwd = project, verify skips commit/scope/protected.
+- Worker branch `orch/<slug>/<W>` in worktree `<run>/wt-<W>`, from run branch `orch/<slug>/main` (worktree `<run>/wt-main`; git cannot hold both `orch/x` and `orch/x/A`). Consequence 0 → no worktree, cwd = project, verify skips commit/scope/protected.
 - Data files markdown / TSV, never JSON (jsonl from claude is raw log, not our format).
 - Worker done = process exited AND `orch-verify` passes. Never trust the worker's own STATUS alone.
 - Permission denials → always ask the user. Orchestrator never approves on the user's behalf.
@@ -152,7 +152,7 @@ func AddNote(src []byte, id string, note string) ([]byte, error)   // "  ! <note
 
 ### Task 10: `/orchestrate` skill
 
-**Files:** `skill/orchestrate/SKILL.md`, `skill/orchestrate/brief-template.md`, `skill/orchestrate/result-template.md`, `bin/orch-install` (symlink to `~/.claude/skills/orchestrate`, refuse non-symlink).
+**Files:** `skill/orchestrate/SKILL.md`, `skill/orchestrate/brief-template.md`, `bin/orch-install` (symlink to `~/.claude/skills/orchestrate`, refuse non-symlink).
 SKILL.md rules in order: role (never edit project code) · start (`orch-cleanup`, `orch-layout` if map panes missing) · step 0 split decision (design §8) · plan (`orch-run-new`, `map.md` with `#id` and `· xong khi:`, mechanism, briefs with OWNS/PROTECTED/CHECK, disjoint OWNS across parallel workers; scores in `log.md`) · **stop for user approval** · arm Monitor on `orch-listen` before starting workers · start workers (`<id` deps wait for `x`) · on `finished`: `orch-verify` → ok: read result above `---`, `orchmap set x`, notes for deviations, `orch-merge` (CONFLICT/BROKE → `!` + ask user) · verify FAIL: `orch-worker-resume` with the FAIL lines (≤2), LIMIT → `!` + ask · denials → `!`, ask user, on yes resume with `--allow` · handover tier 1 ≤5 lines, never paste logs · after user accepts: kill job session.
 - [ ] Step 1: write files, `bin/orch-install`, symlink exists. Step 2: fresh `claude` lists `/orchestrate`. Step 3: commit `feat: /orchestrate skill`.
 - [ ] **Checkpoint review #2** (sonnet, fresh context, full diff + design).

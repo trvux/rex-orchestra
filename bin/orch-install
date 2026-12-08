@@ -1,0 +1,6 @@
+#!/bin/zsh
+# orch-install: symlink skill/orchestrate -> ~/.claude/skills/orchestrate. Refuses to replace a non-symlink.
+src=${0:A:h:h}/skill/orchestrate
+dst=$HOME/.claude/skills/orchestrate
+if [[ -e $dst && ! -L $dst ]]; then print -u2 "orch-install: $dst exists and is not a symlink; leaving it"; exit 1; fi
+ln -sfn $src $dst && print -r -- "linked $dst -> $src"
