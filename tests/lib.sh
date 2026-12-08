@@ -39,6 +39,25 @@ _lib_j=$(rex new orchtest-lib --json --cwd /tmp)
 export ORCH_SESSION=$(print -r -- $_lib_j | jq -r .session_id)
 export REX_BLOCK=$(print -r -- $_lib_j | jq -r '.initial_windows[0].block_ids[0]')
 [[ $ORCH_SESSION == session:* && $REX_BLOCK == block:* ]] || { print -u2 "tests/lib.sh: cannot create the orchtest-lib session"; exit 1; }
+# Rex state read right after a Rex command can lag: poll (<= 5 s) until the command's output equals <want>, then assert.
+# assert_soon <want> <name> <cmd...>
+assert_soon() {
+  local want=$1 name=$2 i=0 got; shift 2
+  while (( i < 50 )); do got=$("$@" 2>/dev/null); [[ $got == $want ]] && break; sleep 0.1; i=$((i+1)); done
+  assert_eq "$want" "$got" "$name"
+}
+nblocks_in() { rex block ls -s $1 --json | jq --arg w $2 '[.blocks[] | select(.window_id==$w)] | length'; }   # session window
+tab_label() { rex window ls -s $1 --json | jq -r --arg w $2 '.windows[]? | select(.window_id==$w) | .label'; }  # session window
+tabs_in() { rex window ls -s $1 --json | jq '.windows | length'; }
+# drag_window <from session> <window> <to session>: like the user dragging a tab. The source session never ends up
+# empty (an empty session may vanish): a keepalive tab is added first. 0 only when the window is seen in <to>.
+drag_window() {
+  local i=0
+  (( $(tabs_in $1) < 2 )) && { rex window new -s $1 --focus=false keepalive >/dev/null 2>&1 || return 1; }
+  rex window move -s $1 $2 --to $3 >/dev/null 2>&1 || return 1
+  while (( i < 50 )); do [[ -n $(tab_label $3 $2) ]] && return 0; sleep 0.1; i=$((i+1)); done
+  return 1
+}
 wait_for() { # file pattern [timeout_s] -> 0 when grep finds pattern
   local f=$1 p=$2 t=${3:-15} i=0
   while (( i < t*10 )); do grep -q -- "$p" "$f" 2>/dev/null && return 0; sleep 0.1; i=$((i+1)); done

@@ -37,7 +37,7 @@ unset ORCH_SESSION   # a real orchestrator has none: the block alone says where 
 $BIN/orch-listen $runL > $tmp/listen2 2>&1 &
 lp2=$!
 ownw=$(rex block ls -s $sA --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
-rex window move -s $sA $ownw --to $sB >/dev/null 2>&1
+drag_window $sA $ownw $sB; assert_eq 0 $? "drag orchestrator to B"
 i=0; while (( i < 80 )) && [[ -z $(tablabel $sB) ]]; do sleep 0.1; i=$((i+1)); done
 assert_eq $slugL "$(tablabel $sB)" "tab followed the orchestrator to B within seconds"
 assert_eq "" "$(tablabel $sA)" "tab left A"
