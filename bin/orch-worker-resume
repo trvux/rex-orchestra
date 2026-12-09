@@ -23,6 +23,7 @@ sid=$(awk -F'\t' -v w=$W '$1==w && $14!=""{s=$14} END{print s}' $run/metrics.tsv
 [[ -n $sid ]] || orch_die "orch-worker-resume: no session id for $W"
 
 touch $run/resumes.tsv
+[[ -f $run/verified.txt ]] && { grep -vxF -- $W $run/verified.txt > $run/verified.tmp; mv $run/verified.tmp $run/verified.txt; }   # must re-verify
 if (( ! $#allow )); then
   fixes=$(awk -F'\t' -v w=$W '$1==w && $2=="fix"' $run/resumes.tsv | wc -l)
   if (( fixes >= 2 )); then

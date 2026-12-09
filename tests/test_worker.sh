@@ -340,4 +340,37 @@ drag_window $sA10 $o10 $sB10; assert_eq 0 $? "drag orchestrator (relabel test)";
 err=$($BIN/orch-sync-tab $run10 2>&1 >/dev/null); assert_eq 0 $? "relabelled tab: sync ok"
 assert_contains "$err" "not moving" "relabelled tab: warning"
 assert_eq "mine" "$(tab_label $sA10 $w10)" "relabelled tab stays"
+# --- gate #6: APPROVED, budget cap #2, LINK #5 (the lib's ORCH_TEST_NOGATE is unset here)
+unset ORCH_TEST_NOGATE ORCH_TEST_NOAPPROVE
+run11=$(orch-run-new $repo "orchtest gate")
+print "OWNS: a.txt" > $run11/brief-A.md
+err=$(orch-worker-start $run11 A schema 1 1 1 1 2>&1 >/dev/null); assert_eq 1 $? "no APPROVED -> 1"
+assert_contains "$err" "orch-approve" "gate message names orch-approve"
+[[ ! -e $run11/wt-A ]]; assert_eq 0 $? "no worktree without approval"
+out=$(orch-approve $run11); assert_eq 0 $? "orch-approve ok"
+assert_eq "${run11:A}/APPROVED" "$out" "orch-approve prints path"
+[[ -f $run11/APPROVED ]]; assert_eq 0 $? "APPROVED made"
+orch-worker-start $run11 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "approved -> start ok"
+export ORCH_MAX_BUDGET=3
+print "OWNS: b.txt" > $run11/brief-C.md
+err=$(orch-worker-start $run11 C schema 1 1 1 1 2>&1 >/dev/null); assert_eq 1 $? "over budget cap -> 1"
+assert_contains "$err" "cap" "cap message"
+assert_contains "$err" "\$4" "total in message"
+assert_eq "" "$(awk -F'\t' '$1=="C"' $run11/workers.tsv)" "no row for refused C"
+export ORCH_MAX_BUDGET=4
+orch-worker-start $run11 C schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "total == cap -> ok"
+export ORCH_MAX_BUDGET=1000
+# LINK
+for bad in /etc ../x a/../../x; do
+  print "LINK: $bad" > $run11/brief-D.md
+  orch-worker-start $run11 D schema 1 1 1 1 >/dev/null 2>&1; assert_eq 1 $? "LINK '$bad' refused"
+done
+[[ ! -e $run11/wt-D ]] && [[ -z "$(awk -F'\t' '$1=="D"' $run11/workers.tsv)" ]]; assert_eq 0 $? "refused LINK leaves no worktree/row"
+mkdir -p $repo/node_modules/x $repo/cfg; print 1 > $repo/node_modules/x/f; print 2 > $repo/cfg/k.json
+print "LINK: node_modules cfg/k.json missing nope/x" > $run11/brief-D.md
+orch-worker-start $run11 D schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "LINK start ok"
+[[ -L $run11/wt-D/node_modules && -L $run11/wt-D/cfg/k.json ]]; assert_eq 0 $? "links made"
+assert_eq "$repo/node_modules" "$(readlink $run11/wt-D/node_modules)" "link is absolute into project"
+[[ ! -e $run11/wt-D/missing && ! -e $run11/wt-D/nope ]]; assert_eq 0 $? "missing paths skipped"
+assert_eq "" "$(git -C $run11/wt-D status --porcelain | grep -v 'a.txt')" "links not seen as worker changes"
 finish

@@ -24,6 +24,13 @@ run=${1:A} W=$2 role=$3; shift 3
 [[ $W =~ '^[A-Za-z][A-Za-z0-9_-]*$' && $W != main ]] || orch_die "orch-worker-start: bad worker name '$W'"
 [[ -n $role ]] || orch_die "orch-worker-start: empty role"
 [[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
+# Gate (#6): the user must have approved the plan (orch-approve <run>) before any worker starts
+[[ -n $ORCH_TEST_NOGATE || -n $ORCH_TEST_NOAPPROVE || -f $run/APPROVED ]] || orch_die "orch-worker-start: $run/APPROVED missing: run orch-approve $run only after the user approved the plan"
+# LINK (#5): project paths to symlink into the worktree; never outside the project (checked before anything is made)
+links=(${=$(orch_brief_field $run/brief-$W.md LINK)})
+for l in $links; do
+  [[ $l != /* && $l != ".." && $l != ../* && $l != */../* && $l != */.. ]] || orch_die "orch-worker-start: LINK '$l' must be a relative path inside the project (no '..', not absolute)"
+done
 # Lock: two starts of the same run (and the background tab sync) must not interleave: anchor choice, tab creation,
 # workers.tsv, run.env, tab moves. Taking/stealing a dead owner's lock is in orch-sync-tab (atomic rename).
 LOCK_TRIES=600 $ORCH_BIN/orch-sync-tab --lock $run $$ || exit 1
@@ -34,6 +41,10 @@ awk -F'\t' -v w=$W '$1==w{f=1} END{exit !f}' $run/workers.tsv && orch_die "orch-
 score=$($ORCH_BIN/orch-score "$@") || exit 1
 s=(${(ps:\t:)score})
 model=$s[1] effort=$s[2] perm=$s[3] turns=$s[4] budget=$s[5]
+# Budget cap (#2): budgets already in workers.tsv + this worker's must stay within ORCH_MAX_BUDGET (default 10)
+cap=${ORCH_MAX_BUDGET:-10}
+tot=$(awk -F'\t' -v n=$budget '{t+=$8} END{printf "%g", t+n}' $run/workers.tsv)
+awk -v t=$tot -v c=$cap 'BEGIN{exit !(t>c)}' && orch_die "orch-worker-start: budget total \$$tot (with $W) exceeds cap \$$cap (ORCH_MAX_BUDGET)"
 project=$(orch_env_get $run PROJECT)
 slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)   # orch/<slug>/main
 
@@ -60,6 +71,15 @@ done
 if (( $4 > 0 )); then
   wt=$run/wt-$W cwd=$run/wt-$W
   git -C $project worktree add -q -b orch/$slug/$W $wt $branch || orch_die "orch-worker-start: worktree add failed"
+  if (( $#links )); then
+    ex=$(git -C $wt rev-parse --git-path info/exclude); [[ $ex == /* ]] || ex=$wt/$ex
+    mkdir -p ${ex:h}
+    for l in $links; do
+      l=${l%/}
+      [[ -e $project/$l && ! -e $wt/$l && ! -L $wt/$l ]] || continue
+      mkdir -p $wt/${l:h} && ln -s $project/$l $wt/$l && print -r -- "/$l" >> $ex   # excluded: not a worker change for orch-verify
+    done
+  fi
 else
   wt=- cwd=$project
   orch_project_state $project > $run/$W.pre   # verify checks a read-only worker changed nothing
