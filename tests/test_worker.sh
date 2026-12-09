@@ -341,7 +341,7 @@ err=$($BIN/orch-sync-tab $run10 2>&1 >/dev/null); assert_eq 0 $? "relabelled tab
 assert_contains "$err" "not moving" "relabelled tab: warning"
 assert_eq "mine" "$(tab_label $sA10 $w10)" "relabelled tab stays"
 # --- gate #6: APPROVED, budget cap #2, LINK #5 (the lib's ORCH_TEST_NOGATE is unset here)
-unset ORCH_TEST_NOGATE
+unset ORCH_TEST_NOGATE ORCH_TEST_NOAPPROVE
 run11=$(orch-run-new $repo "orchtest gate")
 print "OWNS: a.txt" > $run11/brief-A.md
 err=$(orch-worker-start $run11 A schema 1 1 1 1 2>&1 >/dev/null); assert_eq 1 $? "no APPROVED -> 1"
@@ -359,7 +359,7 @@ assert_contains "$err" "\$4" "total in message"
 assert_eq "" "$(awk -F'\t' '$1=="C"' $run11/workers.tsv)" "no row for refused C"
 export ORCH_MAX_BUDGET=4
 orch-worker-start $run11 C schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "total == cap -> ok"
-unset ORCH_MAX_BUDGET
+export ORCH_MAX_BUDGET=1000
 # LINK
 for bad in /etc ../x a/../../x; do
   print "LINK: $bad" > $run11/brief-D.md

@@ -25,7 +25,7 @@ run=${1:A} W=$2 role=$3; shift 3
 [[ -n $role ]] || orch_die "orch-worker-start: empty role"
 [[ -f $run/brief-$W.md ]] || orch_die "orch-worker-start: missing $run/brief-$W.md"
 # Gate (#6): the user must have approved the plan (orch-approve <run>) before any worker starts
-[[ -n $ORCH_TEST_NOGATE || -f $run/APPROVED ]] || orch_die "orch-worker-start: $run/APPROVED missing: run orch-approve $run only after the user approved the plan"
+[[ -n $ORCH_TEST_NOGATE || -n $ORCH_TEST_NOAPPROVE || -f $run/APPROVED ]] || orch_die "orch-worker-start: $run/APPROVED missing: run orch-approve $run only after the user approved the plan"
 # LINK (#5): project paths to symlink into the worktree; never outside the project (checked before anything is made)
 links=(${=$(orch_brief_field $run/brief-$W.md LINK)})
 for l in $links; do

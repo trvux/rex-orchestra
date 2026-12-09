@@ -5,6 +5,7 @@ BIN=$ROOT/bin
 for _s in $BIN/orch-*(N); do eval "${_s:t}() { $_s \"\$@\" }"; done
 export ORCH_CLAUDE=$ROOT/tests/fake-claude
 export ORCH_TEST_NOGATE=1   # skip the APPROVED gate; gate tests unset it
+export ORCH_TEST_NOAPPROVE=1   # worker-start only: test_merge unsets NOGATE for orch-merge yet still starts workers
 export ORCH_MAX_BUDGET=1000   # default cap $10 would trip tests starting many workers; cap tests set their own
 T_PASS=0
 T_FAIL=0
