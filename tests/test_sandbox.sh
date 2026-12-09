@@ -1,0 +1,33 @@
+#!/bin/zsh
+source ${0:A:h}/lib.sh
+tmp=$(mk_tmp)
+export FAKE_ARGS_LOG=$tmp/args
+proj=$(cd $(mk_repo) && pwd -P)
+run=$tmp/run; mkdir -p $run
+print "PROJECT=$proj" > $run/run.env
+: > $run/events.tsv
+# workers.tsv: W block role model effort perm turns budget cwd wt
+print -r -- "A"$'\t-\tworker\tsonnet\tlow\tauto\t5\t1\t'"$proj"$'\t-' > $run/workers.tsv
+
+run_exec() { : > $FAKE_ARGS_LOG; orch-worker-exec $run A "$@" -- do it >/dev/null 2>&1; grep -- "-p" $FAKE_ARGS_LOG | head -1; }
+
+args=$(run_exec --allow Read --allow Bash)
+assert_contains "$args" $'\t--settings\t' "--settings present"
+f=$run/A.settings.json
+[[ -s $f ]]; assert_eq 0 $? "settings file written"
+assert_eq "$proj/.git" "$(jq -r '.sandbox.filesystem.allowWrite[0]' $f)" "allowWrite = PROJECT/.git"
+assert_eq "true" "$(jq -r '.sandbox.enabled and .sandbox.autoAllowBashIfSandboxed' $f)" "sandbox enabled + autoAllow"
+assert_eq "1" "$(jq '.sandbox.filesystem.allowWrite | length' $f)" "only one allowWrite entry"
+assert_eq "${run:A}/A.settings.json" "$(print -r -- $args | tr '\t' '\n' | grep -A1 -x -- --settings | tail -1)" "--settings points at the file"
+before=${args%%--settings*}; after=${args#*--settings}
+assert_not_contains "$before" "--allowedTools" "--settings before --allowedTools"
+assert_contains "$after" "--allowedTools" "--allowedTools after --settings"
+assert_contains "$(cat $run/log.md)" "sandbox bật" "log says sandbox on"
+
+rm -f $run/A.settings.json $run/log.md
+args=$(ORCH_NO_SANDBOX=1 run_exec --allow Read)
+assert_not_contains "$args" "--settings" "ORCH_NO_SANDBOX: no --settings"
+[[ ! -e $run/A.settings.json ]]; assert_eq 0 $? "ORCH_NO_SANDBOX: no settings file"
+assert_contains "$(cat $run/log.md)" "sandbox tắt" "log says sandbox off"
+
+finish
