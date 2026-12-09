@@ -38,12 +38,26 @@ cmd=(${ORCH_CLAUDE:-claude} -p "$prompt"
 if [[ -n $ORCH_NO_SANDBOX ]]; then
   orch_log $run "$W: sandbox tắt (ORCH_NO_SANDBOX)"
 else
-  # Claude Code sandbox: Bash writes only in cwd (worktree) + tmp + PROJECT/.git (git worktree/commit write there).
-  proj=$(orch_env_get $run PROJECT)
-  jq -n --arg g "$proj/.git" '{sandbox:{enabled:true,autoAllowBashIfSandboxed:true,filesystem:{allowWrite:[$g]}}}' > $run/$W.settings.json \
+  # Claude Code sandbox (design §12, https://code.claude.com/docs/en/sandboxing.md). No allowWrite for .git:
+  # a linked worktree may already write the shared .git (hooks/ and config stay denied).
+  domains=(${=ORCH_ALLOW_DOMAINS})   # space separated; default none
+  jq -n '{
+    sandbox: {
+      enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: true,
+      network: {strictAllowlist: true, allowedDomains: $ARGS.positional},
+      credentials: {
+        files: [("~/.npmrc", "~/.config/gh", "~/.kube", "~/.docker", "~/.git-credentials") | {path: ., mode: "deny"}],
+        envVars: [("GITHUB_TOKEN", "GH_TOKEN", "NPM_TOKEN") | {name: ., mode: "deny"}]
+      }
+    },
+    permissions: {
+      blockWritesOutsideWorkingDirectories: true,
+      deny: ["Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/**)"]
+    }
+  }' --args $domains > $run/$W.settings.json \
     || orch_die "orch-worker-exec: cannot write $run/$W.settings.json"
   cmd+=(--settings $run/$W.settings.json)
-  orch_log $run "$W: sandbox bật (allowWrite $proj/.git)"
+  orch_log $run "$W: sandbox bật (domain mở: ${domains:-không})"
 fi
 (( $#allow )) && cmd+=(--allowedTools $allow)   # variadic: keep last
 

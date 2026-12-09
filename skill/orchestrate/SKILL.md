@@ -36,6 +36,7 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
    **Chia nhóm:** mỗi nhóm là một tab, mỗi việc là một pane; gợi ý chia nhóm theo lát/cột của bản đồ. Hai cách, chọn theo việc đã biết số worker của nhóm chưa:
    - **Có `--size N`** (N = số worker của nhóm, 1–100, đặt ở worker đầu của nhóm): pane dựng thành lưới C×R đều, C = round(√(1.5N)) cột, R = ⌈N/C⌉ hàng (6 → 3×2, 60 → 10×6).
    - **Không `--size`:** pane xen kẽ right/below, mỗi lần chia 50% pane cuối. Chỉ hợp nhóm nhỏ; 60 pane xen kẽ thì pane cuối nhỏ dần tới mức không nhìn thấy.
+   **Mạng:** sandbox của worker mặc định không ra mạng; việc cần domain nào thì đặt `ORCH_ALLOW_DOMAINS="domain1 domain2"` trước `orch-worker-start` (design §12).
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
 0. Nếu `result-W.md` có `STATUS: blocked` (dù verify FAIL): thẻ `!`, `bin/orch-map note $RUN/map.md <id> "<lý do 1 dòng>"`, hỏi người dùng. **Không resume sửa.** Chỉ resume sửa khi worker báo done mà verify FAIL.
