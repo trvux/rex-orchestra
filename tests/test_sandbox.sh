@@ -1,5 +1,7 @@
 #!/bin/zsh
 source ${0:A:h}/lib.sh
+source $BIN/_orch-common
+unset ORCH_NO_SANDBOX
 tmp=$(mk_tmp)
 export FAKE_ARGS_LOG=$tmp/args
 proj=$(cd $(mk_repo) && pwd -P)
@@ -29,5 +31,23 @@ args=$(ORCH_NO_SANDBOX=1 run_exec --allow Read)
 assert_not_contains "$args" "--settings" "ORCH_NO_SANDBOX: no --settings"
 [[ ! -e $run/A.settings.json ]]; assert_eq 0 $? "ORCH_NO_SANDBOX: no settings file"
 assert_contains "$(cat $run/log.md)" "sandbox tắt" "log says sandbox off"
+
+# --- through the real orch-worker-start / orch-worker-resume: the variable must reach the pane
+export ORCH_RUNS=$tmp/runs
+run=$(orch-run-new $(mk_repo) "orchtest sandbox")
+print "OWNS: -" > $run/brief-A.md
+last_args() { grep -- "-p" $FAKE_ARGS_LOG | tail -1; }
+# turn <n> <cmd...>: run the command, wait for worker turn n to finish
+turn() { local n=$1; shift; : > $FAKE_ARGS_LOG; "$@" >/dev/null; assert_eq 0 $? "turn $n: $1:t"; wait_for $run/events.tsv $'A\tfinished\t'$n 15; assert_eq 0 $? "turn $n finished"; }
+
+ORCH_NO_SANDBOX=1 turn 1 $BIN/orch-worker-start $run A x 0 0 0 0
+assert_contains "$(last_args)" "-p" "start: fake claude ran"
+assert_not_contains "$(last_args)" "--settings" "start with ORCH_NO_SANDBOX: no --settings"
+# the pane shell still has ORCH_NO_SANDBOX=1 from the start: a resume without it turns the sandbox back on
+turn 2 $BIN/orch-worker-resume $run A --allow Read -- again
+assert_contains "$(last_args)" "--settings" "resume without ORCH_NO_SANDBOX: sandbox on"
+ORCH_NO_SANDBOX=1 turn 3 $BIN/orch-worker-resume $run A --allow Read -- again
+assert_contains "$(last_args)" "--resume" "resume: fake claude resumed"
+assert_not_contains "$(last_args)" "--settings" "resume with ORCH_NO_SANDBOX: no --settings"
 
 finish

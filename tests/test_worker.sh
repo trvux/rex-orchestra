@@ -11,10 +11,9 @@ FAKE_RESULT=$'STATUS: done\nSUMMARY: made a\nDECISIONS:\nTEST: true -> exit 0\nC
 EOF
 export FAKE_PLAN=$tmp/plan
 
-osj=$(rex new orchtest-orch --json --cwd /tmp)
+osj=$(rex new $T_PREFIX-orch --json --cwd /tmp)
 export ORCH_SESSION=$(print -r -- $osj | jq -r .session_id)
 export REX_BLOCK=$(print -r -- $osj | jq -r '.initial_windows[0].block_ids[0]')
-nsess() { rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length'; }
 nwin() { rex window ls -s $ORCH_SESSION --json | jq '.windows | length'; }
 repo=$(cd $(mk_repo) && pwd -P)
 run=$(orch-run-new $repo "orchtest worker")
@@ -22,7 +21,7 @@ sid=$(orch_env_get $run SESSION); slug=$(orch_env_get $run SLUG)
 print "OWNS: a.txt" > $run/brief-A.md
 print "OWNS: -" > $run/brief-B.md
 
-ns0=$(nsess); nw0=$(nwin)
+ns0=$(nsess_own); nw0=$(nwin)
 orch-worker-start $run A schema 1 1 1 1 >/dev/null; assert_eq 0 $? "start A"
 win=$(orch_env_get $run WINDOW)
 assert_contains "$win" "window:" "WINDOW recorded"
@@ -53,7 +52,7 @@ assert_contains "$(cat $run/log.md)" "1/1/1/1" "score logged"
 
 orch-worker-start $run B read 0 0 0 0 >/dev/null; assert_eq 0 $? "start B"
 assert_soon $((nw0+1)) "B shares the tab" nwin
-assert_eq $ns0 "$(nsess)" "no new session"
+assert_eq $ns0 "$(nsess_own)" "no new session"
 assert_soon 2 "2 panes for A,B" nblocks_in $sid $win
 assert_eq "-" "$(orch_worker_field $run B 10)" "B no worktree"
 assert_eq "$repo" "$(orch_worker_field $run B 9)" "B cwd = project"
@@ -66,7 +65,7 @@ orch-worker-start $run C x 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "duplicate W 
 wait_for $run/events.tsv $'C\tfinished' 15
 assert_soon 3 "3 panes for A,B,C" nblocks_in $sid $win
 assert_soon $((nw0+1)) "still one tab" nwin
-assert_eq $ns0 "$(nsess)" "still no new session"
+assert_eq $ns0 "$(nsess_own)" "still no new session"
 
 # tab closed by the user -> next worker makes a fresh tab, WINDOW updated
 run2=$(orch-run-new $repo "orchtest dead anchor")
@@ -102,7 +101,7 @@ FAIL_RUN=1 PATH=$shim:$PATH orch-worker-start $run3 B read 0 0 0 0 >/dev/null 2>
 assert_eq "" "$(cat $run3/workers.tsv)" "workers.tsv empty after B"
 orch-worker-start $run3 A schema 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "retry A ok"
 wait_for $run3/events.tsv $'A\tfinished' 15
-assert_eq $ns0 "$(nsess)" "no new session at the end"
+assert_eq $ns0 "$(nsess_own)" "no new session at the end"
 # --- a4 hardening
 rex2=$(mk_tmp)
 print -r -- '#!/bin/sh
@@ -153,9 +152,9 @@ FAKE_RUN=empty PATH=$rex2:$PATH orch-worker-start $run4 B read 0 0 0 0 >/dev/nul
 assert_eq "A" "$(cut -f1 $run4/workers.tsv)" "only A's row remains"
 assert_contains "$(orch_worker_field $run4 A 2)" "block:" "A's block still recorded"
 wait_for $run4/events.tsv $'A\tfinished' 15
-assert_eq $ns0 "$(nsess)" "no new session (a4)"
+assert_eq $ns0 "$(nsess_own)" "no new session (a4)"
 # --- a2: orchestrator dragged to another session -> the tab follows on the next worker; ORCH_SESSION that lies -> refuse
-osjB=$(rex new orchtest-orchB --json --cwd /tmp); sB=$(print -r -- $osjB | jq -r .session_id)
+osjB=$(rex new $T_PREFIX-orchB --json --cwd /tmp); sB=$(print -r -- $osjB | jq -r .session_id)
 run5=$(orch-run-new $repo "orchtest drag"); slug5=$(orch_env_get $run5 SLUG)
 print "OWNS: a.txt" > $run5/brief-A.md; print "OWNS: -" > $run5/brief-B.md; print "OWNS: -" > $run5/brief-C.md
 orch-worker-start $run5 A x 1 1 1 1 >/dev/null 2>&1; assert_eq 0 $? "start A (run5)"
@@ -206,7 +205,7 @@ orch-worker-start $run6 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "stale lock 
 # --- c2: --group = one tab per group, panes inside; no --group = slug tab; no new session
 run7=$(orch-run-new $repo "orchtest groups"); slug7=$(orch_env_get $run7 SLUG)
 for w in A B C D; do print "OWNS: -" > $run7/brief-$w.md; done
-nw=$(nwin); ns=$(nsess)
+nw=$(nwin); ns=$(nsess_own)
 orch-worker-start --group "việc A" $run7 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A1"
 orch-worker-start --group "việc B" $run7 B r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group B1"
 orch-worker-start --group "việc A" $run7 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A2"
@@ -218,10 +217,10 @@ assert_soon 1 "group B tab: 1 pane" nblocks_in $ORCH_SESSION $wb
 assert_soon 1 "default tab: 1 pane" nblocks_in $ORCH_SESSION $wd
 assert_soon "việc A" "tab named by group" tab_label $ORCH_SESSION $wa
 assert_soon $slug7 "default tab named by slug" tab_label $ORCH_SESSION $wd
-assert_eq $ns "$(nsess)" "groups: no new session"
+assert_eq $ns "$(nsess_own)" "groups: no new session"
 orch-worker-start --group $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--group without a name -> 1"
 # all tabs of the run follow a dragged orchestrator
-sB7=$(rex new orchtest-orchG --json --cwd /tmp | jq -r .session_id); sA7=$ORCH_SESSION
+sB7=$(rex new $T_PREFIX-orchG --json --cwd /tmp | jq -r .session_id); sA7=$ORCH_SESSION
 ow=$(rex block ls -s $sA7 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
 drag_window $sA7 $ow $sB7; assert_eq 0 $? "drag orchestrator to B7"; export ORCH_SESSION=$sB7
 $BIN/orch-sync-tab $run7 >/dev/null; assert_eq 0 $? "sync after drag"
@@ -300,7 +299,7 @@ $BIN/orch-sync-tab --lock $run8 $$; assert_eq 0 $? "pid-less old lock taken over
 print "OWNS: -" > $run8/brief-A.md
 orch-worker-start $run8 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start A (run8)"
 w8=$(orch_env_get $run8 WINDOW); sA8=$ORCH_SESSION
-sB8=$(rex new orchtest-orchL --json --cwd /tmp | jq -r .session_id)
+sB8=$(rex new $T_PREFIX-orchL --json --cwd /tmp | jq -r .session_id)
 o8=$(rex block ls -s $sA8 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
 drag_window $sA8 $o8 $sB8; assert_eq 0 $? "drag orchestrator (lock test)"; export ORCH_SESSION=$sB8
 $BIN/orch-sync-tab --lock $run8 $$     # a "start" is mid-way
@@ -333,7 +332,7 @@ run10=$(orch-run-new $repo "orchtest relabel"); slug10=$(orch_env_get $run10 SLU
 print "OWNS: -" > $run10/brief-A.md
 orch-worker-start $run10 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "start A (run10)"
 w10=$(orch_env_get $run10 WINDOW); sA10=$ORCH_SESSION
-sB10=$(rex new orchtest-orchH --json --cwd /tmp | jq -r .session_id)
+sB10=$(rex new $T_PREFIX-orchH --json --cwd /tmp | jq -r .session_id)
 o10=$(rex block ls -s $sA10 --json | jq -r --arg b $REX_BLOCK '.blocks[] | select(.block_id==$b) | .window_id')
 rex window rename -s $sA10 $w10 "mine" >/dev/null 2>&1
 drag_window $sA10 $o10 $sB10; assert_eq 0 $? "drag orchestrator (relabel test)"; export ORCH_SESSION=$sB10

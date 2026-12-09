@@ -3,7 +3,7 @@ source ${0:A:h}/lib.sh
 tmp_err=$(mk_tmp)/err
 source $BIN/_orch-common
 export ORCH_RUNS=$(mk_tmp)/runs
-osj=$(rex new orchtest-orch --json --cwd /tmp)
+osj=$(rex new $T_PREFIX-orch --json --cwd /tmp)
 export ORCH_SESSION=$(print -r -- $osj | jq -r .session_id)
 export REX_BLOCK=$(print -r -- $osj | jq -r '.initial_windows[0].block_ids[0]')
 nwin() { rex window ls -s $ORCH_SESSION --json | jq '.windows | length'; }
@@ -31,7 +31,7 @@ assert_eq 1 "$(rex ls --json | jq --arg s $ORCH_SESSION '[.sessions[] | select(.
 assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg b $REX_BLOCK '[.blocks[] | select(.block_id==$b)] | length')" "orchestrator pane alive"
 
 # legacy run (SHELL_BLOCK, own job session) -> session still killed
-jsj=$(rex new orchtest-legacy --json --cwd /tmp); jsid=$(print -r -- $jsj | jq -r .session_id)
+jsj=$(rex new $T_PREFIX-legacy --json --cwd /tmp); jsid=$(print -r -- $jsj | jq -r .session_id)
 leg=$ORCH_RUNS/repo-legacy; mkdir -p $leg
 print -r -- "SESSION=$jsid"$'\nSHELL_BLOCK=block:x\nPROJECT='$repo > $leg/run.env
 find $leg -exec touch -h -t $ago {} + 2>/dev/null
@@ -40,7 +40,7 @@ assert_eq $'REMOVED\t'"$leg" "$out" "legacy run removed"
 assert_eq 0 "$(rex ls --json | jq --arg s $jsid '[.sessions[] | select(.session_id==$s)] | length')" "legacy job session killed"
 assert_eq 1 "$(rex ls --json | jq --arg s $ORCH_SESSION '[.sessions[] | select(.session_id==$s)] | length')" "orchestrator session still alive"
 # a run pointed to by ANY CURRENT.* is not removed, even when old
-osj2=$(rex new orchtest-orch2 --json --cwd /tmp); sidB=$(print -r -- $osj2 | jq -r .session_id)
+osj2=$(rex new $T_PREFIX-orch2 --json --cwd /tmp); sidB=$(print -r -- $osj2 | jq -r .session_id)
 rA=$(orch-run-new $repo "orchtest cur a")
 BLKB=$(print -r -- $osj2 | jq -r '.initial_windows[0].block_ids[0]')
 rB=$(ORCH_SESSION=$sidB REX_BLOCK=$BLKB $BIN/orch-run-new $repo "orchtest cur b")
@@ -57,7 +57,7 @@ rK=$(orch-run-new $repo "orchtest newest")           # replaces rN
 assert_eq "$rK" "$(cat $ORCH_RUNS/CURRENT.${REX_BLOCK#block:})" "pointer is keyed by orchestrator block"
 find $rL $rN $rM $rK -exec touch -h -t $ago {} + 2>/dev/null
 # a5: rN has ORCH_BLOCK and no WINDOW (no worker ever started): removed, no session killed, no error
-nsb=$(rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length')
+nsb=$(nsess_own)
 assert_eq "" "$(orch_env_get $rN WINDOW)" "rN has no WINDOW"
 out=$(orch-cleanup 2>$tmp_err); code=$?
 assert_eq 0 $code "no-WINDOW run: exit 0"
@@ -65,7 +65,7 @@ assert_eq "" "$(cat $tmp_err)" "no-WINDOW run: no error output"
 assert_contains "$out" $'REMOVED\t'"$rN" "the unprotected no-WINDOW run is removed"
 assert_not_contains "$out" "$rL" "rL not removed while CURRENT names it"
 [[ -e $rL && -e $rM && -e $rK ]]; assert_eq 0 $? "legacy CURRENT and block pointers protect their runs"
-assert_eq $nsb "$(rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length')" "no session killed"
+assert_eq $nsb "$(nsess_own)" "no session killed"
 rm -f $ORCH_RUNS/CURRENT
 out=$(orch-cleanup)
 assert_eq $'REMOVED\t'"$rL" "$out" "without the legacy file rL is removed"
@@ -105,5 +105,5 @@ orch-cleanup >/dev/null 2>&1
 assert_eq "" "$(rex window ls -s $sNow --json | jq -r --arg w $wG '.windows[]? | select(.window_id==$w) | .label')" "group tab closed when label matches"
 # every orchtest session this test made (orch, orch2, legacy) is killed now
 rex_kill_orchtest
-assert_eq 0 "$(rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length')" "no orchtest session left"
+assert_eq 0 "$(nsess_own)" "no orchtest session left"
 finish

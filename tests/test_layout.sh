@@ -1,7 +1,7 @@
 #!/bin/zsh
 source ${0:A:h}/lib.sh
 export ORCH_RUNS=$(mk_tmp)/runs
-json=$(rex new orchtest-layout --json --cwd /tmp)
+json=$(rex new $T_PREFIX-layout --json --cwd /tmp)
 sid=$(print -r -- $json | jq -r .session_id)
 blk=$(print -r -- $json | jq -r '.initial_windows[0].block_ids[0]')
 export ORCH_SESSION=$sid REX_BLOCK=$blk   # this test's own orchestrator, not the one from lib.sh
@@ -16,7 +16,7 @@ assert_contains "$(rex capture -s $sid -b $usm 2>/dev/null)" "Chưa có việc n
 # two sessions, each with its own run: each map pane follows its own session's run
 source $BIN/_orch-common
 repo=$(mk_repo)
-sj1=$json; sj2=$(rex new orchtest-layout2 --json --cwd /tmp)
+sj1=$json; sj2=$(rex new $T_PREFIX-layout2 --json --cwd /tmp)
 sid2=$(print -r -- $sj2 | jq -r .session_id); blk2=$(print -r -- $sj2 | jq -r '.initial_windows[0].block_ids[0]')
 r1=$(ORCH_SESSION=$sid REX_BLOCK=$blk $BIN/orch-run-new $repo "orchtest alpha")
 r2=$(ORCH_SESSION=$sid2 REX_BLOCK=$blk2 $BIN/orch-run-new $repo "orchtest bravo")
