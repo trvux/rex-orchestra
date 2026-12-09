@@ -23,7 +23,7 @@ Chỉ chia khi việc song song được, làm phình ngữ cảnh, hoặc cần
 
 ## 4. Lập kế hoạch
 1. `bin/orch-run-new <project> "<tên việc>"` → in đường dẫn run (gọi là `$RUN`). Project phải sạch (commit/stash trước, hỏi người dùng nếu bẩn).
-2. Viết `$RUN/map.md` (design §6.1): `# tên`, `--- lát`, `## Cột`, thẻ `- [ ] việc #id @W <dep · xong khi: …` (bắt buộc `#id` và `· xong khi:`), sơ đồ cơ chế ASCII dưới `## @cơ chế`.
+2. Viết `$RUN/map.md` (design §6.1): `# tên`, `--- lát`, `## Cột`, thẻ `- [ ] việc #id @W <dep · xong khi: …` (bắt buộc `#id` — id bắt đầu bằng chữ cái, vd `#verify`; `#4` bị coi là chữ thường và `orch-map set` không thấy thẻ; bắt buộc cả `· xong khi:`), sơ đồ cơ chế ASCII dưới `## @cơ chế`.
 3. Mỗi worker W: viết `$RUN/brief-W.md` theo `brief-template.md` (cạnh file này). Ba dòng máy đọc `OWNS:`, `PROTECTED:`, `CHECK:` là bắt buộc. Test đã có hoặc do mày yêu cầu viết trước thì đặt vào `PROTECTED` khi worker khác viết code. Nếu `CHECK` cần file bị gitignore (`.env`, `node_modules/`), điền dòng `LINK:` (orch-worker-start symlink chúng vào worktree).
 4. Chấm mỗi worker 4 tiêu chí 0–2 (khối lượng, suy luận, tự quyết, hậu quả — design §8). Ghi vào `$RUN/log.md`: `- điểm W: a/b/c/d → lý do 1 dòng`.
 
