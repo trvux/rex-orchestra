@@ -1,0 +1,8 @@
+#!/bin/zsh
+# orch-approve <run>: mark the plan as approved by the user; orch-worker-start refuses to start workers without it.
+source ${0:A:h}/_orch-common
+(( $# == 1 )) || orch_die "usage: orch-approve <run>"
+run=${1:A}
+[[ -f $run/run.env ]] || orch_die "orch-approve: $run is not a run"
+date +%FT%T > $run/APPROVED
+print -r -- $run/APPROVED

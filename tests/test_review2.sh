@@ -5,6 +5,7 @@ source $BIN/_orch-common
 export ORCH_RUNS=$(mk_tmp)/runs
 tmp=$(mk_tmp)
 export FAKE_ARGS_LOG=$tmp/args
+export ORCH_MAX_BUDGET=1000   # this test starts many workers; the cap is tested in test_worker.sh
 repo=$(mk_repo)
 mkdir -p $repo/prot $repo/own && print s > $repo/prot/secret.txt && print o > $repo/own/keep.txt
 git -C $repo add . && git -C $repo -c user.name=t -c user.email=t@t commit -qm files

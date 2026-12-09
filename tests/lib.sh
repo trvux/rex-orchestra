@@ -4,6 +4,7 @@ BIN=$ROOT/bin
 # bin/ is NOT on PATH: scripts must call siblings by $ORCH_BIN, like in real use. Tests call bin/x via these wrappers.
 for _s in $BIN/orch-*(N); do eval "${_s:t}() { $_s \"\$@\" }"; done
 export ORCH_CLAUDE=$ROOT/tests/fake-claude
+export ORCH_TEST_NOGATE=1   # skip the APPROVED gate; gate tests unset it
 T_PASS=0
 T_FAIL=0
 
