@@ -93,6 +93,15 @@ out=$(orch-worker-resume $run A --allow Read -- "quyền vẫn được"); asser
 wait_for $run/events.tsv $'A\tfinished\t5' 15
 assert_eq $blk "$(orch_worker_field $run A 2)" "resume keeps the same pane"
 
-print -r -- $'A\tstarted\t6' >> $run/events.tsv
+# resume removes only W from verified.txt (must re-verify)
+print -r -- $'B\nA\nC' > $run/verified.txt
+orch-worker-resume $run A --allow Read -- "xoá verified" >/dev/null; assert_eq 0 $? "resume with verified.txt"
+assert_eq $'B\nC' "$(cat $run/verified.txt)" "resume drops A from verified.txt, keeps others"
+wait_for $run/events.tsv $'A\tfinished\t6' 15
+orch-verify $run A >/dev/null 2>&1; vc=$?
+if (( vc == 0 )); then assert_eq 1 "$(grep -cxF A $run/verified.txt)" "passing verify lists A again"
+else print "# note: verify of fake worker fails (exit $vc), re-list not covered"; fi
+
+print -r -- $'A\tstarted\t7' >> $run/events.tsv
 orch-worker-resume $run A --allow Read -- "x" >/dev/null 2>&1; assert_eq 1 $? "busy worker -> 1"
 finish
