@@ -39,7 +39,9 @@ fi
 # history-expand '!' in a typed command line.
 k=$(( $(wc -l < $run/resumes.tsv) + 1 ))
 script=$run/$W.resume-$k.sh
-print -r -- "exec ${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} --resume ${(q)sid} ${(@q)allow} -- ${(q)msg}" > $script
+# ORCH_NO_SANDBOX follows the caller of this resume, not whatever the old pane shell still carries (unset = sandbox on)
+if [[ -n $ORCH_NO_SANDBOX ]]; then sandbox="export ORCH_NO_SANDBOX=${(q)ORCH_NO_SANDBOX}"; else sandbox="unset ORCH_NO_SANDBOX"; fi
+print -r -- "$sandbox"$'\n'"exec ${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} --resume ${(q)sid} ${(@q)allow} -- ${(q)msg}" > $script
 session=$($ORCH_BIN/orch-sync-tab $run) || exit 1   # also drags the tab after the orchestrator
 rex send -s $session -b $block "zsh ${(q)script}" && rex send-key -s $session -b $block enter \
   || orch_die "orch-worker-resume: rex send failed"

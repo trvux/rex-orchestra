@@ -28,8 +28,12 @@ mk_repo() { # echoes path of a fresh git repo with one commit
   git -C $d init -q -b main && print hi > $d/README.md && git -C $d add . && git -C $d -c user.name=t -c user.email=t@t commit -qm init
   print -r -- $d
 }
-rex_kill_orchtest() {
-  local ids; ids=(${(f)"$(rex ls --json 2>/dev/null | jq -r '.sessions[] | select(.label|startswith("orchtest")) | .session_id')"})
+# Every session this test process makes is labelled $T_PREFIX-<name>, so test files running at the same time never
+# count or kill each other's sessions. ORCH_TEST_RUN (set by run.sh) groups them per suite run for its leftover check.
+T_PREFIX=orchtest-${ORCH_TEST_RUN:-solo}-$$
+nsess_own() { rex ls --json | jq --arg p "$T_PREFIX-" '[.sessions[] | select(.label|startswith($p))] | length'; }
+rex_kill_orchtest() {   # only this process's sessions
+  local ids; ids=(${(f)"$(rex ls --json 2>/dev/null | jq -r --arg p "$T_PREFIX-" '.sessions[] | select(.label|startswith($p)) | .session_id')"})
   (( ${#ids} )) && rex session kill ${ids[@]} >/dev/null 2>&1
   return 0
 }
@@ -37,11 +41,11 @@ rex_kill_orchtest() {
 trap rex_kill_orchtest EXIT
 rex_cleanup_trap() { :; }
 # Code under test derives the session from $REX_BLOCK. Never let it be the user's real pane: every test
-# gets its own throwaway orchestrator session (orchtest-lib); tests that need more override these.
-_lib_j=$(rex new orchtest-lib --json --cwd /tmp)
+# gets its own throwaway orchestrator session ($T_PREFIX-lib); tests that need more override these.
+_lib_j=$(rex new $T_PREFIX-lib --json --cwd /tmp)
 export ORCH_SESSION=$(print -r -- $_lib_j | jq -r .session_id)
 export REX_BLOCK=$(print -r -- $_lib_j | jq -r '.initial_windows[0].block_ids[0]')
-[[ $ORCH_SESSION == session:* && $REX_BLOCK == block:* ]] || { print -u2 "tests/lib.sh: cannot create the orchtest-lib session"; exit 1; }
+[[ $ORCH_SESSION == session:* && $REX_BLOCK == block:* ]] || { print -u2 "tests/lib.sh: cannot create the $T_PREFIX-lib session"; exit 1; }
 # Rex state read right after a Rex command can lag: poll (<= 5 s) until the command's output equals <want>, then assert.
 # assert_soon <want> <name> <cmd...>
 assert_soon() {
