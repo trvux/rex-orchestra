@@ -1,13 +1,17 @@
 #!/bin/zsh
 # Stand-in for `claude -p ... --output-format stream-json` in tests. Spends no tokens.
 # Env: FAKE_ARGS_LOG (append argv, tab-joined), FAKE_PLAN (sh file sourced in cwd; may do git work
-# and set FAKE_SUBTYPE FAKE_EXIT FAKE_RESULT FAKE_DENIALS FAKE_SLEEP).
+# and set FAKE_SUBTYPE FAKE_EXIT FAKE_RESULT FAKE_DENIALS FAKE_SLEEP; FAKE_LIMIT=1|nores simulates a usage limit).
 [[ -n $FAKE_ARGS_LOG ]] && print -r -- "${(pj:\t:)@}" >> $FAKE_ARGS_LOG
 sid="fake-$RANDOM$RANDOM"
 args=("$@")
 for (( i=1; i<=$#args; i++ )); do [[ $args[i] == --resume ]] && sid=$args[i+1]; done
 FAKE_SUBTYPE=success FAKE_EXIT=0 FAKE_RESULT="STATUS: done" FAKE_DENIALS='[]' FAKE_SLEEP=0
 [[ -n $FAKE_PLAN ]] && source $FAKE_PLAN
+# FAKE_LIMIT=nores: die like a rate-limited claude with no result line (stderr only)
+if [[ $FAKE_LIMIT == nores ]]; then print -u2 "You've hit your limit · resets 3pm"; exit 1; fi
+# FAKE_LIMIT=1: result line carries the limit error
+if [[ -n $FAKE_LIMIT ]]; then FAKE_SUBTYPE=error_during_execution FAKE_EXIT=1 FAKE_RESULT="You've hit your limit · resets 3pm"; fi
 jq -cn --arg sid $sid '{type:"system",subtype:"init",session_id:$sid,model:"fake",tools:[]}'
 jq -cn --arg sid $sid '{type:"assistant",session_id:$sid,message:{content:[{type:"tool_use",name:"Bash",input:{command:"echo fake work"}},{type:"text",text:"working"}]}}'
 sleep $FAKE_SLEEP
