@@ -35,12 +35,33 @@ cmd=(${ORCH_CLAUDE:-claude} -p "$prompt"
   --strict-mcp-config --disable-slash-commands --setting-sources project --no-chrome
   --output-format stream-json --verbose)
 [[ -n $resume ]] && cmd+=(--resume $resume)
+if [[ -n $ORCH_NO_SANDBOX ]]; then
+  orch_log $run "$W: sandbox tắt (ORCH_NO_SANDBOX)"
+else
+  # Claude Code sandbox: Bash writes only in cwd (worktree) + tmp + PROJECT/.git (git worktree/commit write there).
+  proj=$(orch_env_get $run PROJECT)
+  jq -n --arg g "$proj/.git" '{sandbox:{enabled:true,autoAllowBashIfSandboxed:true,filesystem:{allowWrite:[$g]}}}' > $run/$W.settings.json \
+    || orch_die "orch-worker-exec: cannot write $run/$W.settings.json"
+  cmd+=(--settings $run/$W.settings.json)
+  orch_log $run "$W: sandbox bật (allowWrite $proj/.git)"
+fi
 (( $#allow )) && cmd+=(--allowedTools $allow)   # variadic: keep last
 
 role=$(orch_worker_field $run $W 3 2>/dev/null); role=${role:-worker}
 rstatus working "$W: $role (lần $n)"
 print -P "%B[$W lần $n]%b $model/$effort · tối đa $turns lượt, \$$budget · $perm"
 cd $cwd || orch_die "orch-worker-exec: cannot cd $cwd"
+# which account pays for this turn (masked in log.md; account.last keeps only a hash). Never fails the run.
+email=$(timeout 10 ${ORCH_CLAUDE:-claude} auth status < /dev/null 2>/dev/null | jq -r '.email // empty' 2>/dev/null)
+if [[ $email == ?*@?* ]]; then
+  who="${${email%@*}[1,3]}***@${email##*@}"
+  hash=$(print -rn -- $email | shasum | cut -d' ' -f1)
+  [[ -s $run/account.last && $(<$run/account.last) != $hash ]] && who+=" (đổi account)"
+  print -r -- $hash > $run/account.last
+else
+  who="không rõ"
+fi
+orch_log $run "$W: account $who"
 $cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
   fromjson? |
   if .type == "assistant" then
@@ -56,6 +77,10 @@ res=$(jq -c 'select(.type=="result")' $log 2>/dev/null | tail -1)
 if [[ -n $res ]]; then
   print -r -- $res | jq -r '.result // ""' > $run/result-$W.md
   [[ -s $run/result-$W.md ]] || print -r -- $'STATUS: failed\nSUMMARY: worker không để lại tin nhắn cuối' > $run/result-$W.md
+  if [[ $(print -r -- $res | jq -r .subtype) != success || $code != 0 ]] && ! grep -q '^STATUS:' $run/result-$W.md; then
+    body=$(<$run/result-$W.md)
+    print -r -- "STATUS: failed"$'\n'"SUMMARY: claude dừng với lỗi $(print -r -- $res | jq -r .subtype) exit=$code"$'\n'"$body" > $run/result-$W.md
+  fi
   print -r -- $res | jq -r --arg w $W --arg n $n --arg m $model --arg e $effort --arg c $code \
     '[$w,$n,$m,$e,.subtype,$c,.num_turns,.duration_ms,.total_cost_usd,.usage.input_tokens,.usage.output_tokens,
       .usage.cache_read_input_tokens,.usage.cache_creation_input_tokens,.session_id] | map(tostring) | join("\t")' >> $run/metrics.tsv
