@@ -2,6 +2,14 @@
 # Stand-in for `claude -p ... --output-format stream-json` in tests. Spends no tokens.
 # Env: FAKE_ARGS_LOG (append argv, tab-joined), FAKE_PLAN (sh file sourced in cwd; may do git work
 # and set FAKE_SUBTYPE FAKE_EXIT FAKE_RESULT FAKE_DENIALS FAKE_SLEEP; FAKE_LIMIT=1|nores simulates a usage limit).
+# `auth status`: not logged to FAKE_ARGS_LOG. FAKE_EMAIL / FAKE_AUTH=fail come from env or from plain
+# assignment lines in FAKE_PLAN (the plan is not run here: it may do git work).
+if [[ "$1 $2" == "auth status" ]]; then
+  [[ -n $FAKE_PLAN ]] && eval "$(grep -E '^FAKE_(EMAIL|AUTH)=[^ ;]*$' $FAKE_PLAN)"
+  [[ $FAKE_AUTH == fail ]] && exit 1
+  jq -cn --arg e ${FAKE_EMAIL:-t@example.com} '{loggedIn:true,email:$e}'
+  exit 0
+fi
 [[ -n $FAKE_ARGS_LOG ]] && print -r -- "${(pj:\t:)@}" >> $FAKE_ARGS_LOG
 sid="fake-$RANDOM$RANDOM"
 args=("$@")
