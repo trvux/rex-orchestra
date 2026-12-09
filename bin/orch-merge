@@ -3,6 +3,7 @@
 # Then re-run CHECK of every worker merged so far; if any breaks, undo this merge.
 #   MERGED<TAB>W (0) · UP-TO-DATE<TAB>W (0, already merged, no new commits) · SKIP<TAB>W (0, read-only) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
 #   FAILED<TAB>W<TAB>reason (5: merge refused for another reason, e.g. untracked file in the way)
+#   REFUSED<TAB>W<TAB>reason (6: not verified, or no new commits; ORCH_TEST_NOGATE=1 skips both checks)
 source ${0:A:h}/_orch-common
 (( $# == 2 )) || orch_die "usage: orch-merge <run> <W>"
 run=${1:A} W=$2
@@ -15,6 +16,15 @@ if grep -qx -- $W $run/merged.txt; then
   # resumed worker may have new commits after its merge: nothing new -> UP-TO-DATE, else merge again
   if git -C $main merge-base --is-ancestor orch/$slug/$W HEAD 2>/dev/null; then
     print -r -- "UP-TO-DATE"$'\t'"$W"; exit 0
+  fi
+fi
+if [[ $ORCH_TEST_NOGATE != 1 ]]; then
+  # gate: orch-verify must have passed W, and W must have commits the run branch lacks
+  if ! grep -qx -- $W $run/verified.txt 2>/dev/null; then
+    print -r -- "REFUSED"$'\t'"$W"$'\t'"chưa verify đạt"; exit 6
+  fi
+  if (( $(git -C $main rev-list --count HEAD..orch/$slug/$W 2>/dev/null) == 0 )); then
+    print -r -- "REFUSED"$'\t'"$W"$'\t'"không có commit mới"; exit 6
   fi
 fi
 [[ -z $(git -C $main status --porcelain --untracked-files=no) ]] || orch_die "orch-merge: wt-main has uncommitted changes"
