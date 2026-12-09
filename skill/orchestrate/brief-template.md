@@ -10,6 +10,7 @@
 OWNS: <đường dẫn được sửa, cách nhau dấu cách; thư mục kết thúc bằng />
 PROTECTED: <đường dẫn cấm sửa, vd tests/ ; để trống nếu không có>
 CHECK: <một lệnh shell; exit 0 nghĩa là xong>
+LINK: <tuỳ chọn: file/thư mục bị gitignore cần có trong worktree, vd `.env node_modules/`; orch-worker-start symlink từ project vào>
 
 ## Công cụ / nguồn được dùng
 <lệnh được chạy, tài liệu được đọc; không thêm dependency trừ khi ghi ở đây>
