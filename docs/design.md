@@ -218,3 +218,8 @@ Chi tiết sau review #2: diff dùng `--no-renames` (đổi tên file PROTECTED 
 **Số liệu:** wrapper ghi `metrics.tsv` mỗi lần worker chạy (kể cả resume): `W  lần  model  effort  subtype  exit  num_turns  duration_ms  cost_usd  input_tokens  output_tokens  cache_read  cache_create  session_id`. Đây là chỗ người dùng đo worker; token Orchestrator đo từ jsonl phiên của nó (ngoài lõi).
 - Thứ tự mở worker khi có phụ thuộc `<id>`.
 - TUI: thư viện Go Bubble Tea + Lip Gloss; nghe file đổi bằng cách tuỳ chọn.
+
+## 12. Giới hạn đã biết (2026-12-10)
+
+- **Worker không bị cô lập.** `--permission-mode auto` + prompt "chỉ sửa trong worktree" không phải sandbox. `orch-verify` chỉ thấy thay đổi trong git; thay đổi ngoài repo (file hệ thống, `git push`, lệnh mạng) không bị bắt. Giảm nhẹ hiện có: việc hậu quả 2 chạy `manual`; trần lượt/tiền; `permission_denials` được kiểm. Chưa làm: sandbox của Claude Code hoặc chạy worker dưới user/thư mục riêng. Cần người dùng chọn hướng (issue #7).
+- **Chi phí chủ yếu ở Orchestrator**, không ở worker (số liệu ở `docs/dogfood-2026-12-10.md`).
