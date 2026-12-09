@@ -1,6 +1,6 @@
 #!/bin/zsh
 # orch-verify <run> <W>: independent check of a finished worker (design §11).
-# Prints "<check>\tok|FAIL|skip\t<detail>" for: exit denials status commit scope protected check.
+# Prints "<check>\tok|FAIL|skip\t<detail>" for: exit denials status commit scope protected trailer check.
 # Exit 0 iff no FAIL; 2 on usage error. Never trusts the worker's own report alone.
 source ${0:A:h}/_orch-common
 (( $# == 2 )) || { print -u2 "usage: orch-verify <run> <W>"; exit 2; }
@@ -43,7 +43,7 @@ if [[ $wt == '-' ]]; then
   else
     out commit skip "không có worktree (chỉ đọc)"
   fi
-  out scope skip -; out protected skip -
+  out scope skip -; out protected skip -; out trailer skip -
 else
   wbranch=orch/$slug/$W mbranch=$(orch_env_get $run BRANCH)
   mb=$(git -C $project merge-base $mbranch $wbranch)
@@ -78,6 +78,10 @@ else
   else
     out protected ok "brief không có PROTECTED"
   fi
+  # trailer: no Co-authored-by line in any new commit message
+  if git -C $project log --format=%B $mb..$wbranch | grep -qi "^co-authored-by:"; then
+    out trailer FAIL "có dòng Co-authored-by trong commit mới"
+  else out trailer ok "-"; fi
 fi
 
 # 7 check: run the brief's CHECK ourselves, in the worker's cwd
@@ -90,4 +94,9 @@ else
   (( c == 0 )) && out check ok "$check" || out check FAIL "exit=$c ($check), xem ${log:t}"
 fi
 orch_log $run "verify $W: $([[ $fails == 0 ]] && print đạt || print "$fails lỗi")"
+# verified.txt: W listed iff the last verify passed (orch-merge reads it)
+vf=$run/verified.txt; touch $vf
+nl=$'\n'; others=$(grep -vxF -- $W $vf)
+if (( fails == 0 )); then print -r -- "${others:+$others$nl}$W" > $vf
+else print -r -- $others | sed "/^$/d" > $vf; fi
 (( fails == 0 ))
