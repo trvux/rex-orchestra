@@ -15,6 +15,7 @@ plans[good]="mkdir -p bin && print x > bin/tool && git add . && $C tool"
 plans[protected]="mkdir -p bin && print x > bin/tool && print true > tests/t.sh && git add . && $C cheat"
 plans[scope]="mkdir -p bin && print x > bin/tool && print y >> README.md && git add . && $C scope"
 plans[denied]="mkdir -p bin && print x > bin/tool && git add . && $C d; FAKE_DENIALS='[{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"rm -rf x\"}}]'"
+plans[trailer]="mkdir -p bin && print x > bin/tool && git add . && $C t -m 'Co-authored-by: x <x@x>'"
 plans[nocommit]=":"
 plans[dirty]="mkdir -p bin && print x > bin/tool && git add . && $C t && print junk > bin/junk"
 plans[checkfail]="mkdir -p bin && print x > bin/other && git add . && $C other"
@@ -23,7 +24,7 @@ plans[notdone]="mkdir -p bin && print x > bin/tool && git add . && $C t; FAKE_RE
 
 i=0
 typeset -A W_of
-for name in good protected scope denied nocommit dirty checkfail maxturns notdone; do
+for name in good protected scope denied trailer nocommit dirty checkfail maxturns notdone; do
   i=$((i+1)); W=W$i; W_of[$name]=$W
   print -r -- $plans[$name] > $tmp/plan-$name
   printf 'OWNS: bin/\nPROTECTED: tests/\nCHECK: sh tests/t.sh\n' > $run/brief-$W.md
@@ -34,12 +35,13 @@ for name in ${(k)W_of}; do wait_for $run/events.tsv "^${W_of[$name]}"$'\tfinishe
 v() { orch-verify $run $W_of[$1] 2>&1; }
 out=$(v good); code=$?
 assert_eq 0 $code "good passes"
-assert_eq "exit denials status commit scope protected check" "$(print -r -- $out | cut -f1 | tr '\n' ' ' | sed 's/ $//')" "check order"
+assert_eq "exit denials status commit scope protected trailer check" "$(print -r -- $out | cut -f1 | tr '\n' ' ' | sed 's/ $//')" "check order"
 assert_not_contains "$out" "FAIL" "good has no FAIL"
 
 out=$(v protected); assert_eq 1 $? "protected exit 1"; assert_contains "$out" $'protected\tFAIL\ttests/t.sh' "protected FAIL"
 out=$(v scope);     assert_contains "$out" $'scope\tFAIL\tREADME.md' "scope FAIL"
 out=$(v denied);    assert_contains "$out" $'denials\tFAIL\t1' "denials FAIL"; assert_contains "$out" $'exit\tok' "denied still exit ok"
+out=$(v trailer); c=$?; assert_contains "$out" $'trailer\tFAIL' "trailer FAIL"; assert_eq 1 $c "trailer exit 1"
 out=$(v nocommit);  assert_contains "$out" $'commit\tFAIL' "no commit FAIL"
 out=$(v dirty);     assert_contains "$out" $'commit\tFAIL\tdirty' "dirty FAIL"
 out=$(v checkfail); assert_contains "$out" $'check\tFAIL\texit=1' "check FAIL"
@@ -59,5 +61,8 @@ FAKE_PLAN=$tmp/plan-good orch-worker-start $run N nocheck 1 1 0 1 >/dev/null
 wait_for $run/events.tsv $'^N\tfinished' 15
 out=$(orch-verify $run N); assert_contains "$out" $'check\tFAIL\tbrief thiếu CHECK' "missing CHECK"
 
+assert_eq 1 $(grep -cxF $W_of[good] $run/verified.txt) "good listed once in verified.txt"
+assert_eq 0 $(grep -cxF $W_of[trailer] $run/verified.txt) "failed worker not in verified.txt"
+orch-verify $run $W_of[good] >/dev/null; assert_eq 1 $(grep -cxF $W_of[good] $run/verified.txt) "re-verify no duplicate"
 orch-verify $run NOPE >/dev/null 2>&1; assert_eq 2 $? "unknown worker -> 2"
 finish

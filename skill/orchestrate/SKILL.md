@@ -24,11 +24,11 @@ Chỉ chia khi việc song song được, làm phình ngữ cảnh, hoặc cần
 ## 4. Lập kế hoạch
 1. `bin/orch-run-new <project> "<tên việc>"` → in đường dẫn run (gọi là `$RUN`). Project phải sạch (commit/stash trước, hỏi người dùng nếu bẩn).
 2. Viết `$RUN/map.md` (design §6.1): `# tên`, `--- lát`, `## Cột`, thẻ `- [ ] việc #id @W <dep · xong khi: …` (bắt buộc `#id` và `· xong khi:`), sơ đồ cơ chế ASCII dưới `## @cơ chế`.
-3. Mỗi worker W: viết `$RUN/brief-W.md` theo `brief-template.md` (cạnh file này). Ba dòng máy đọc `OWNS:`, `PROTECTED:`, `CHECK:` là bắt buộc. Test đã có hoặc do mày yêu cầu viết trước thì đặt vào `PROTECTED` khi worker khác viết code.
+3. Mỗi worker W: viết `$RUN/brief-W.md` theo `brief-template.md` (cạnh file này). Ba dòng máy đọc `OWNS:`, `PROTECTED:`, `CHECK:` là bắt buộc. Test đã có hoặc do mày yêu cầu viết trước thì đặt vào `PROTECTED` khi worker khác viết code. Nếu `CHECK` cần file bị gitignore (`.env`, `node_modules/`), điền dòng `LINK:` (orch-worker-start symlink chúng vào worktree).
 4. Chấm mỗi worker 4 tiêu chí 0–2 (khối lượng, suy luận, tự quyết, hậu quả — design §8). Ghi vào `$RUN/log.md`: `- điểm W: a/b/c/d → lý do 1 dòng`.
 
 ## 5. Dừng lại xin duyệt
-Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem bản đồ bên phải". **Chưa được duyệt thì không mở worker.**
+Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem bản đồ bên phải". In thêm **tổng trần tiền** = cộng trần $ của mọi worker (cột 5 của `orch-score`; 0–2 điểm $0.5, 3–4 $2, 5–6 $4, 7–8 $6), nhắc đó là giá API (gói Pro tính theo quota). **Chưa được duyệt thì không mở worker.** Sau khi người dùng duyệt: `bin/orch-approve $RUN` (tạo `$RUN/APPROVED`; thiếu thì `orch-worker-start` từ chối). `orch-worker-start` cũng từ chối khi tổng trần đã mở vượt `ORCH_MAX_BUDGET` (mặc định 10 USD); muốn nâng thì người dùng nói rõ số, rồi chạy lệnh với `ORCH_MAX_BUDGET=<số>`.
 
 ## 6. Chạy
 1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
@@ -38,9 +38,11 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
    - **Không `--size`:** pane xen kẽ right/below, mỗi lần chia 50% pane cuối. Chỉ hợp nhóm nhỏ; 60 pane xen kẽ thì pane cuối nhỏ dần tới mức không nhìn thấy.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
-1. `bin/orch-verify $RUN W` (in từng dòng check). **Đây là thứ quyết định, không phải lời worker.**
+0. Nếu `result-W.md` có `STATUS: blocked` (dù verify FAIL): thẻ `!`, `bin/orch-map note $RUN/map.md <id> "<lý do 1 dòng>"`, hỏi người dùng. **Không resume sửa.** Chỉ resume sửa khi worker báo done mà verify FAIL.
+1. `bin/orch-verify $RUN W` (in từng dòng check, có check `trailer`; đạt thì ghi `$RUN/verified.txt`). **Đây là thứ quyết định, không phải lời worker.**
 2. **Đạt hết:** đọc `$RUN/result-W.md` phần trên `---` thôi. `bin/orch-map set $RUN/map.md <id> x`. Với mỗi DECISIONS lệch kế hoạch: `bin/orch-map note $RUN/map.md <id> "<1 dòng>"`. Rồi `bin/orch-merge $RUN W`:
    - `MERGED` → mở worker nào đang chờ thẻ này.
+   - `REFUSED W <lý do>` (exit 6: chưa verify đạt hoặc không có commit mới) → thẻ `!`, note lý do, hỏi người dùng. Không tự merge lại.
    - `CONFLICT` / `BROKE` / `FAILED` → thẻ `!`, note lý do, hỏi người dùng. Không tự gỡ conflict.
 3. **`denials` FAIL:** thẻ `!`, note "cần quyền: …", hỏi người dùng đúng lệnh bị chặn. Người dùng đồng ý → `bin/orch-worker-resume $RUN W --allow '<Tool(pattern)>' -- "Đã cho quyền <…>. Làm tiếp."`. Từ chối → bàn cách khác.
 4. **FAIL khác:** `bin/orch-worker-resume $RUN W -- "<các dòng FAIL, nguyên văn> . Sửa rồi commit, báo lại đúng khuôn."`. In `LIMIT` (đã sửa 2 lần) → thẻ `!`, hỏi người dùng: giao lại worker mới với đề viết lại, hay bỏ.
