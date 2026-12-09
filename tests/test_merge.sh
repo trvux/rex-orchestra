@@ -1,5 +1,6 @@
 #!/bin/zsh
 source ${0:A:h}/lib.sh
+export ORCH_TEST_NOGATE=1 # old tests predate the verify gate
 source $BIN/_orch-common
 export ORCH_RUNS=$(mk_tmp)/runs
 tmp=$(mk_tmp)
@@ -59,4 +60,16 @@ print "OWNS: -" > $run/brief-R.md
 FAKE_PLAN= orch-worker-start $run R r 0 0 0 0 >/dev/null
 assert_eq $'SKIP\tR' "$(orch-merge $run R)" "read-only skip"
 assert_contains "$(cat $run/log.md)" "merge A" "merge logged"
+
+# gate: unverified -> REFUSED 6; verified but no new commits -> REFUSED 6
+unset ORCH_TEST_NOGATE
+start G "print g > G.txt && git add . && $C g" "test -f G.txt"
+out=$(orch-merge $run G); code=$?
+assert_eq 6 $code "unverified exit 6"
+assert_eq $'REFUSED\tG\tchưa verify đạt' "$out" "unverified line"
+print G > $run/verified.txt
+git -C $run/wt-main merge -q --ff-only orch/$(orch_env_get $run SLUG)/G 2>/dev/null || git -C $run/wt-main -c user.name=t -c user.email=t@t merge -q -m pre orch/$(orch_env_get $run SLUG)/G
+out=$(orch-merge $run G); code=$?
+assert_eq 6 $code "no new commits exit 6"
+assert_eq $'REFUSED\tG\tkhông có commit mới' "$out" "no-commit line"
 finish
