@@ -6,13 +6,18 @@
 # as an even grid of C=max(1,round(sqrt(N*1.5))) columns x R=ceil(N/C) rows (columns first, then rows) with computed --ratio.
 # Without --size, a new tab takes N = distinct @W on the unfinished cards of <run>/map.md (also with --group), if N >= 2.
 # No --size and no such N (or in a tab made without a size): panes alternate right/below.
+# --reviewer <sha> (internal, used by orch-review): worktree wt-<W> detached at <sha>, no branch; the wt column stays "-"
+# so orch-merge never merges it; the prompt forbids changing code.
 # Scores the worker, makes its worktree (C4>0), opens a labelled pane in the run's tab (tab created for the first worker) running
 # orch-worker-exec. Requires <run>/brief-<W>.md. Prints the block id.
 source ${0:A:h}/_orch-common
 zmodload zsh/mathfunc
-group= size=
-while [[ $1 == --group || $1 == --size ]]; do
-  if [[ $1 == --group ]]; then
+group= size= review=
+while [[ $1 == --group || $1 == --size || $1 == --reviewer ]]; do
+  if [[ $1 == --reviewer ]]; then
+    (( $# >= 2 )) && [[ -n $2 ]] || orch_die "orch-worker-start: --reviewer needs a commit"
+    review=$2; shift 2
+  elif [[ $1 == --group ]]; then
     (( $# >= 2 )) && [[ -n $2 ]] || orch_die "orch-worker-start: --group needs a name"
     group=$2; shift 2
   else
@@ -69,18 +74,25 @@ for c in $(awk -F'\t' '$2 ~ /^block:/ {print $2}' $run/workers.tsv | tail -r) $l
   (( ${live[(Ie)$c]} )) && { anchor=$c; break; }
 done
 
-if (( $4 > 0 )); then
+link_paths() { # <worktree>: symlink the brief's LINK paths into it
+  (( $#links )) || return 0
+  local d=$1 ex l
+  ex=$(git -C $d rev-parse --git-path info/exclude); [[ $ex == /* ]] || ex=$d/$ex
+  mkdir -p ${ex:h}
+  for l in $links; do
+    l=${l%/}
+    [[ -e $project/$l && ! -e $d/$l && ! -L $d/$l ]] || continue
+    mkdir -p $d/${l:h} && ln -s $project/$l $d/$l && print -r -- "/$l" >> $ex   # excluded: not a worker change for orch-verify
+  done
+}
+if [[ -n $review ]]; then
+  wt=- cwd=$run/wt-$W
+  git -C $project worktree add -q --detach $cwd $review || orch_die "orch-worker-start: worktree add failed"
+  link_paths $cwd
+elif (( $4 > 0 )); then
   wt=$run/wt-$W cwd=$run/wt-$W
   git -C $project worktree add -q -b orch/$slug/$W $wt $branch || orch_die "orch-worker-start: worktree add failed"
-  if (( $#links )); then
-    ex=$(git -C $wt rev-parse --git-path info/exclude); [[ $ex == /* ]] || ex=$wt/$ex
-    mkdir -p ${ex:h}
-    for l in $links; do
-      l=${l%/}
-      [[ -e $project/$l && ! -e $wt/$l && ! -L $wt/$l ]] || continue
-      mkdir -p $wt/${l:h} && ln -s $project/$l $wt/$l && print -r -- "/$l" >> $ex   # excluded: not a worker change for orch-verify
-    done
-  fi
+  link_paths $wt
 else
   wt=- cwd=$project
   orch_project_state $project > $run/$W.pre   # verify checks a read-only worker changed nothing
@@ -89,6 +101,7 @@ fi
 print -r -- "$W"$'\t-\t'"$role"$'\t'"$model"$'\t'"$effort"$'\t'"$perm"$'\t'"$turns"$'\t'"$budget"$'\t'"$cwd"$'\t'"$wt"$'\t'"$4" >> $run/workers.tsv
 
 prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Không ghi Co-Authored-By (hay bất kỳ trailer đồng tác giả nào) vào commit. Không chạy lệnh ngoài phạm vi project. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
+[[ -n $review ]] && prompt="Mày là reviewer độc lập $W. Đọc $run/brief-$W.md và làm đúng theo đó. Không sửa code, không commit, không push. Không chạy lệnh ngoài phạm vi project. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
 # env the pane needs (tests point ORCH_CLAUDE at a fake); the Rex server does not inherit our env
 envs=()
 for v in ORCH_CLAUDE ORCH_RUNS ORCH_NO_SANDBOX ORCH_ALLOW_DOMAINS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
@@ -96,7 +109,9 @@ inner="${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} -- ${(q)prompt}; exec z
 # rollback: remove only what this call created (row W, wt-W, branch orch/<slug>/W, W.pre)
 rollback() {
   awk -F'\t' -v w=$W '$1!=w' $run/workers.tsv > $run/workers.tsv.tmp && mv $run/workers.tsv.tmp $run/workers.tsv
-  if (( $4 > 0 )); then
+  if [[ -n $review ]]; then
+    git -C $project worktree remove --force $cwd >/dev/null || print -u2 "orch-worker-start: warning: git worktree remove $cwd failed"
+  elif (( $4 > 0 )); then
     git -C $project worktree remove --force $wt >/dev/null || print -u2 "orch-worker-start: warning: git worktree remove $wt failed"
     git -C $project branch -D orch/$slug/$W >/dev/null || print -u2 "orch-worker-start: warning: git branch -D orch/$slug/$W failed"
   else
