@@ -36,7 +36,7 @@ assert_contains "$(msg)" "Bash" "den: msg names the tool"
 [[ "$(msg)" != *"rm -rf"* ]]; assert_eq 0 $? "den: msg does not leak the command"
 
 # STATUS: blocked -> blocked
-start blk 'FAKE_SLEEP=2; FAKE_RESULT=$'"'"'STATUS: blocked\nSUMMARY: thieu thong tin'"'"
+start blk 'FAKE_SLEEP=2; FAKE_RESULT=$'"'"'STATUS: blocked\nSUMMARY: missing information'"'"
 assert_soon blocked "blk: blocked" state
-assert_contains "$(msg)" "thieu thong tin" "blk: msg"
+assert_contains "$(msg)" "missing information" "blk: msg"
 finish

@@ -70,7 +70,7 @@ else
     (( $#changed )) && out scope FAIL "brief has no OWNS but ${changed[1]} changed" || out scope ok "no files changed"
   else
     bad=(); for p in $changed; do matches $p $owns || bad+=($p); done
-    (( $#bad )) && out scope FAIL "${(j: :)bad}" || out scope ok "${#changed} file trong OWNS"
+    (( $#bad )) && out scope FAIL "${(j: :)bad}" || out scope ok "${#changed} file(s) within OWNS"
   fi
   if (( $#prot )); then
     bad=(); for p in $changed; do matches $p $prot && bad+=($p); done
@@ -91,7 +91,7 @@ else
   log=$run/$W.check.log
   (cd $cwd && timeout 300 zsh -c "$check") > $log 2>&1
   c=$?
-  (( c == 0 )) && out check ok "$check" || out check FAIL "exit=$c ($check), xem ${log:t}"
+  (( c == 0 )) && out check ok "$check" || out check FAIL "exit=$c ($check), see ${log:t}"
 fi
 orch_log $run "verify $W: $([[ $fails == 0 ]] && print passed || print "$fails failed")"
 # verified.txt: W listed iff the last verify passed (orch-merge reads it)
