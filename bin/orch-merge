@@ -4,13 +4,31 @@
 #   MERGED<TAB>W (0) · UP-TO-DATE<TAB>W (0, already merged, no new commits) · SKIP<TAB>W (0, read-only) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
 #   FAILED<TAB>W<TAB>reason (5: merge refused for another reason, e.g. untracked file in the way)
 #   REFUSED<TAB>W<TAB>reason (6: not verified, or no new commits; ORCH_TEST_NOGATE=1 skips both checks)
+# Interrupted (INT/TERM/HUP) before CHECK finished: the merge is undone, exit 128+signal.
+# <run>/merge.pending (W<TAB>commit before) exists while a merge is unproven; if a run was SIGKILLed, the next
+# orch-merge resets wt-main to that commit first.
 source ${0:A:h}/_orch-common
 (( $# == 2 )) || orch_die "usage: orch-merge <run> <W>"
 run=${1:A} W=$2
+main=$run/wt-main pending=$run/merge.pending
+# undo_merge <W> <commit>: put wt-main back; drop W from merged.txt unless an earlier merge of W is still there
+undo_merge() {
+  git -C $main reset -q --hard $2 && git -C $main clean -fdq || return 1
+  if [[ -f $run/merged.txt && -z $(git -C $main log -1 --format=%h -E --grep="^orch: merge $1\$" HEAD) ]]; then
+    grep -vx -- $1 $run/merged.txt > $run/merged.txt.tmp; mv $run/merged.txt.tmp $run/merged.txt
+  fi
+  rm -f $pending
+}
+if [[ -f $pending ]]; then
+  IFS=$'\t' read -r pw pc < $pending
+  [[ -n $pw && -n $pc ]] && undo_merge $pw $pc || orch_die "orch-merge: cannot undo the interrupted merge in $pending, cần người dùng"
+  print -u2 -r -- "orch-merge: undid the interrupted merge of $pw"
+  orch_log $run "merge $pw: lần trước bị ngắt giữa chừng, đã gỡ merge"
+fi
 wt=$(orch_worker_field $run $W 10)
 [[ -n $wt ]] || orch_die "orch-merge: $W not in workers.tsv"
 if [[ $wt == '-' ]]; then print -r -- "SKIP"$'\t'"$W"; exit 0; fi
-slug=$(orch_env_get $run SLUG) main=$run/wt-main
+slug=$(orch_env_get $run SLUG)
 touch $run/merged.txt
 if grep -qx -- $W $run/merged.txt; then
   # resumed worker may have new commits after its merge: nothing new -> UP-TO-DATE, else merge again
@@ -30,16 +48,31 @@ fi
 [[ -z $(git -C $main status --porcelain --untracked-files=no) ]] || orch_die "orch-merge: wt-main has uncommitted changes"
 
 before=$(git -C $main rev-parse HEAD)
+cpid=
+interrupted() { # signal number
+  trap '' INT TERM HUP
+  # timeout forwards TERM to the whole CHECK process group; wait so nothing writes after the reset
+  [[ -n $cpid ]] && { kill -TERM $cpid 2>/dev/null; wait $cpid 2>/dev/null; }
+  if undo_merge $W $before; then orch_log $run "merge $W: bị ngắt, đã gỡ merge"
+  else orch_log $run "merge $W: bị ngắt, chưa gỡ được merge (lần chạy sau sẽ thử lại)"; fi
+  exit $(( 128 + $1 ))
+}
+trap 'interrupted 1' HUP
+trap 'interrupted 2' INT
+trap 'interrupted 15' TERM
+print -r -- "$W"$'\t'"$before" > $pending.tmp && mv $pending.tmp $pending || orch_die "orch-merge: cannot write $pending"
 if ! git -C $main merge -q --no-ff -m "orch: merge $W" orch/$slug/$W >/dev/null 2>&1; then
   files=(${(0)"$(git -C $main -c core.quotePath=false diff --name-only -z --diff-filter=U)"})
   if (( $#files )); then
     git -C $main merge --abort 2>/dev/null || git -C $main reset -q --hard $before
+    rm -f $pending
     print -r -- "CONFLICT"$'\t'"$W"$'\t'"${(j: :)files}"
     orch_log $run "merge $W: CONFLICT ở ${(j: :)files}, cần người dùng"
     exit 2
   fi
   why=$(git -C $main merge --no-ff --no-commit orch/$slug/$W 2>&1 | grep -m1 -iE 'error|fatal|would be' )
   git -C $main merge --abort 2>/dev/null; git -C $main reset -q --hard $before
+  rm -f $pending
   print -r -- "FAILED"$'\t'"$W"$'\t'"${why:-merge failed}"
   orch_log $run "merge $W: không merge được (${why:-?}), cần người dùng"
   exit 5
@@ -50,16 +83,23 @@ prev=(${(f)"$(cat $run/merged.txt)"})
 for w in ${prev:#$W} $W; do
   check=$(orch_brief_field $run/brief-$w.md CHECK)
   [[ -z $check ]] && continue
-  (cd $main && timeout 300 zsh -c "$check") > $run/merge-$W-check-$w.log 2>&1 || broke+=($w)
+  # in the background + wait, so a signal is handled at once rather than after CHECK ends
+  (trap - INT QUIT; cd $main && exec timeout -k 5 300 zsh -c "$check") > $run/merge-$W-check-$w.log 2>&1 &
+  cpid=$!
+  wait $cpid || broke+=($w)
+  cpid=
 done
 # CHECK may leave build output or touched files: wt-main must stay clean for the next merge
 git -C $main reset -q --hard HEAD && git -C $main clean -fdq
 if (( $#broke )); then
   git -C $main reset -q --hard $before
+  rm -f $pending
   print -r -- "BROKE"$'\t'"$W"$'\t'"${(j: :)broke}"
   orch_log $run "merge $W: làm hỏng CHECK của ${(j: :)broke}, đã gỡ merge"
   exit 4
 fi
+trap '' INT TERM HUP   # CHECK passed: finish the bookkeeping
 grep -qx -- $W $run/merged.txt || print -r -- $W >> $run/merged.txt
+rm -f $pending
 print -r -- "MERGED"$'\t'"$W"
 orch_log $run "merge $W: xong, CHECK của mọi worker đã merge vẫn đạt"

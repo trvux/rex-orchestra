@@ -4,7 +4,8 @@
 # tab is named by the run slug (run.env WINDOW=). A group is a tab of up to ~6 panes.
 # --size N (1-100, number of workers of the group, recorded as run.env SIZE.<slug> when the tab is created): panes are laid out
 # as an even grid of C=max(1,round(sqrt(N*1.5))) columns x R=ceil(N/C) rows (columns first, then rows) with computed --ratio.
-# Without --size (or in a tab made without it) panes alternate right/below as before.
+# Without --size, a new tab takes N = distinct @W on the unfinished cards of <run>/map.md (also with --group), if N >= 2.
+# No --size and no such N (or in a tab made without a size): panes alternate right/below.
 # Scores the worker, makes its worktree (C4>0), opens a labelled pane in the run's tab (tab created for the first worker) running
 # orch-worker-exec. Requires <run>/brief-<W>.md. Prints the block id.
 source ${0:A:h}/_orch-common
@@ -104,7 +105,21 @@ rollback() {
 }
 # run.env set/unset (under the run lock)
 env_set() { { grep -v "^$1=" $run/run.env; print -r -- "$1=$2"; } > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env; }
-# even grid: SIZE.<g> in run.env (written when the tab was created with --size). cols.<g> = last pane of each column so far.
+# map_size: distinct @W on cards not marked x, read like orchmap/mapfmt (cards under a "## " column, diagram ignored)
+map_size() {
+  [[ -f $run/map.md ]] || return 0
+  awk '{ t=$0; sub(/\r$/,"",t); sub(/^[ \t]+/,"",t) }
+    mech { if (t ~ /^## @workers/) { mech=0; skip=1 }; next }
+    t ~ /^## @workers/ { skip=1; next }
+    t ~ /^## @/ { mech=1; next }
+    t ~ /^## / { skip=0; col=1; next }
+    col && !skip && t ~ /^- \[[ ~!]\] / {
+      sub(/ · xong khi:.*/,"",t); k=split(substr(t,7),f,/[ \t]+/)
+      for (i=1; i<=k; i++) if (f[i] ~ /^@[A-Z][A-Za-z0-9_-]*$/) { if (!seen[f[i]]++) n++; break }
+    }
+    END { print n+0 }' $run/map.md
+}
+# even grid: SIZE.<g> in run.env (written when the tab was created with a size). cols.<g> = last pane of each column so far.
 gs=${gkey#WINDOW}; gs=${gs#.}; [[ -n $gs ]] || gs=-
 gridsize=; cols=()
 [[ -n $window && -n $anchor ]] && gridsize=$(orch_env_get $run SIZE.$gs)
@@ -179,6 +194,10 @@ if (( newtab )); then
   orch_log $run "mở tab $label ($nwin)"
   # grid state of a fresh tab (a dead tab's old state is dropped)
   env_set GRIDN.$gs 0; env_set COLS.$gs ""
+  if [[ -z $size ]]; then   # --size always wins; else infer from the map
+    n=$(map_size)
+    [[ $n == <2-> ]] && size=$(( n > 100 ? 100 : n ))
+  fi
   if [[ -n $size ]]; then env_set SIZE.$gs $size; env_set GRIDN.$gs 1; env_set COLS.$gs "$block"
   else grep -v "^SIZE.$gs=" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env; fi
 elif [[ -n $gridsize ]]; then
