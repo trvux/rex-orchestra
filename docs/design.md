@@ -107,20 +107,20 @@ Opening the Orchestrator builds this layout automatically. Workers are **not** h
 # auth-run
 --- slice 1: MVP
 ## foundation
-- [x] users table + migration @A · done when: migration runs, users table exists
+- [x] users table + migration #users @A · done when: migration runs, users table exists
 ## Log in
-- [!] sign JWT @B <users · done when: login returns a valid token
+- [!] sign JWT #jwt @B <users · done when: login returns a valid token
   ! B chose JWT over sessions, because no server-side state is needed
 --- slice 2
 ## Log in
-- [ ] refresh token · done when: an expired token renews itself
+- [ ] refresh token #refresh <jwt · done when: an expired token renews itself
 
 ## @mechanism
 <ASCII diagram of the pieces and their connections>
 ```
 - `## X` = a backbone column (a user step, in flow order). `## foundation` = technical work tied to no step, done first.
 - `--- name` = a slice cut line.
-- Card: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` needs the user. `@W` worker. `<id` waits for another card. `· done when:` completion criterion (required).
+- Card: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` needs the user. `#id` card id (required, starts with a letter). `@W` worker. `<id` waits for another card. `· done when:` completion criterion (required).
 - A `!` line indented under a card = a decision for the user / a departure from plan.
 - `## @mechanism` = the ASCII mechanism diagram.
 - No JSON (costs tokens, and humans can't read it raw).
