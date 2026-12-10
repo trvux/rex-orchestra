@@ -25,6 +25,8 @@ has $'B\t1\t1\t2\t3\t4\t37.5\t0.5000' "second worker total"
 has $'ali***@x.test\t3\t10\t5\t90\t0\t90.0\t0.1000' "total per account"
 has $'?\t1\t10\t20\t60\t30\t60.0\t0.2500' "total for unknown account"
 
+[[ -n $ORCH_TEST_NO_REX ]] && { print "  SKIP needs Rex: account column, ACCOUNT-CHANGED, limit resumes"; finish; exit; }
+
 # --- account column, ACCOUNT-CHANGED, limit resumes
 run=$(orch-run-new $repo "orchtest usage")
 assert_contains "$(head -1 $run/metrics.tsv)" $'\tsession_id\taccount' "header ends with account"

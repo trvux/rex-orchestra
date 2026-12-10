@@ -18,6 +18,8 @@ assert_contains "$out" "session=session:1 window_id=win:5 label=orchtest-x" "lea
 print -- "session:1${T}win:5${T}orchtest-x" > $tmp/b3
 zsh $LC $tmp/b3 $tmp/a2 >/dev/null; assert_eq 0 $? "pre-existing orchtest window: exit 0"
 
+[[ -n $ORCH_TEST_NO_REX ]] && { print "  SKIP needs Rex: leftover check, EXIT cleanup"; finish; exit; }
+
 # (4) leftover check: sees only its own run's sessions, and does catch them
 LO=$ROOT/tests/leftover.sh
 mine=$(rex new orchtest-g$$-1-left --json --cwd /tmp | jq -r .session_id)

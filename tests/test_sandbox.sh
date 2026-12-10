@@ -40,6 +40,8 @@ assert_not_contains "$args" "--settings" "ORCH_NO_SANDBOX: no --settings"
 [[ ! -e $run/A.settings.json ]]; assert_eq 0 $? "ORCH_NO_SANDBOX: no settings file"
 assert_contains "$(cat $run/log.md)" "sandbox tắt" "log says sandbox off"
 
+[[ -n $ORCH_TEST_NO_REX ]] && { print "  SKIP needs Rex: sandbox settings through orch-worker-start/resume"; finish; exit; }
+
 # --- through the real orch-worker-start / orch-worker-resume: the variable must reach the pane
 export ORCH_RUNS=$tmp/runs
 run=$(orch-run-new $(mk_repo) "orchtest sandbox")
