@@ -1,0 +1,104 @@
+#!/bin/zsh
+# orch-stop <run> <W>|--all: stop a running worker (its claude process tree; the pane stays open).
+# The stopped turn ends with exactly one "finished ... stopped" line in events.tsv and a result-<W>.md that says
+# STATUS: failed. Prints STOPPED<TAB>W or NOT-RUNNING<TAB>W per worker; safe to re-run.
+# A worker whose process vanished without reporting (pane closed, kill -9) is recorded as stopped too.
+# Exit 0: nothing is left running. Exit 1: bad arguments, or a worker could not be stopped.
+# ORCH_STOP_GRACE: seconds between TERM and KILL (default 10).
+# orch-stop --alive <run> <W>   (internal, used by orch-status; read-only) exit 0 alive, 1 pid file of a dead
+#                               process, 2 no pid file.
+source ${0:A:h}/_orch-common
+zmodload zsh/system || orch_die "orch-stop: cannot load zsh/system"
+usage="usage: orch-stop <run> <W>|--all"
+
+# alive <W>: the process that wrote <W>.pid is still the one running. It holds a lock on the file until it dies,
+# so a reused pid never counts; the start time is compared too when ps can tell it.
+alive() {
+  local f=$run/$1.pid pid start now
+  [[ -f $f ]] || return 2
+  { read -r pid; read -r start } < $f
+  [[ $pid == <2-> ]] || return 1
+  ( zsystem flock -r -t 0 $f ) 2>/dev/null && return 1   # lock is free: the owner is gone
+  now=$(ps -o lstart= -p $pid 2>/dev/null)
+  [[ -z $start || -z $now || $start == $now ]] || return 1
+  return 0
+}
+
+if [[ $1 == --alive ]]; then run=${2:A}; alive $3; exit; fi
+(( $# == 2 )) || orch_die $usage
+run=${1:A} target=$2
+[[ -f $run/workers.tsv && -f $run/events.tsv ]] || orch_die "orch-stop: $run is not a run dir"
+
+# descendants <pid>: every process below it; prints nothing where ps is unavailable
+descendants() {
+  ps -A -o pid=,ppid= 2>/dev/null | awk -v root=$1 '
+    { kids[$2] = kids[$2] " " $1 }
+    END { q[1]=root; n=1; for (i=1; i<=n; i++) { m=split(kids[q[i]], k, " "); for (j=1; j<=m; j++) { q[++n]=k[j]; print k[j] } } }'
+}
+last_event() { awk -F'\t' -v w=$1 '$1==w{e=$2; n=$3} END{if (e!="") print e" "n}' $run/events.tsv; }
+drop_pid_files() { rm -f -- "${run:?}/${1:?}.pid" "${run:?}/${1:?}.pids" "${run:?}/${1:?}.stop"; }
+
+# record_stopped <W> <n>: write what orch-worker-exec could not (it died). Only called once it is dead;
+# does nothing when turn n already has its finished line.
+record_stopped() {
+  local W=$1 n=$2 sid
+  [[ $(last_event $W) == "started $n" ]] || return 0
+  print -r -- $'STATUS: failed\nSUMMARY: stopped by orch-stop' > $run/result-$W.md.tmp && mv $run/result-$W.md.tmp $run/result-$W.md
+  sid=$(jq -rR 'fromjson? | .session_id // empty' $run/$W.$n.jsonl 2>/dev/null | tail -1)
+  [[ -f $run/metrics.tsv ]] && print -r -- "$W"$'\t'"$n"$'\t'"$(orch_worker_field $run $W 4)"$'\t'"$(orch_worker_field $run $W 5)"$'\tstopped\t-\t\t\t\t\t\t\t\t'"$sid"$'\t?' >> $run/metrics.tsv
+  print -r -- "$W"$'\tfinished\t'"$n"$'\tstopped\texit=-\tdenials=0' >> $run/events.tsv
+}
+
+stop_one() {
+  local W=$1 ev pid p i=0 grace=${ORCH_STOP_GRACE:-10} state
+  local -a targets
+  ev=$(last_event $W)
+  alive $W; state=$?
+  if [[ ${ev%% *} != started ]] && (( state != 0 )); then print -r -- "NOT-RUNNING"$'\t'"$W"; return 0; fi
+  if (( state == 2 )); then
+    print -u2 -r -- "orch-stop: $W has no $W.pid, nothing to signal (close its pane if something is still going)"
+    print -r -- "NOT-RUNNING"$'\t'"$W"; return 0
+  fi
+  if (( state == 1 )); then
+    record_stopped $W ${ev##* }
+    drop_pid_files $W
+    orch_log $run "stop $W: its process was already gone, recorded as stopped"
+    print -r -- "NOT-RUNNING"$'\t'"$W"; return 0
+  fi
+  read -r pid < $run/$W.pid
+  : > $run/$W.stop
+  # Kill what runs under the wrapper, not the wrapper: it then writes the result and the event itself.
+  # Looked up again each round (a child may just be starting); TERM first, KILL after the grace period.
+  while alive $W && (( i < grace * 10 )); do
+    for p in $(descendants $pid) $(cat $run/$W.pids 2>/dev/null); do
+      (( ${targets[(Ie)$p]} )) && continue
+      targets+=($p); kill -TERM $p 2>/dev/null
+    done
+    sleep 0.1; (( i++ ))
+  done
+  if alive $W; then
+    targets+=($(descendants $pid) $(cat $run/$W.pids 2>/dev/null))
+    for p in $targets; do kill -KILL $p 2>/dev/null; done
+    for (( i=0; i<50; i++ )); do alive $W || break; sleep 0.1; done
+    alive $W && { kill -KILL $pid 2>/dev/null; sleep 0.5; }
+    alive $W && { print -u2 -r -- "orch-stop: could not stop $W (pid $pid)"; return 1; }
+  fi
+  ev=$(last_event $W)
+  record_stopped $W ${ev##* }
+  drop_pid_files $W
+  orch_log $run "stop $W: stopped"
+  print -r -- "STOPPED"$'\t'"$W"
+}
+
+if [[ $target == --all ]]; then
+  rc=0 any=0
+  for W in ${(f)"$(cut -f1 $run/workers.tsv)"}; do
+    ev=$(last_event $W)
+    [[ ${ev%% *} == started ]] || alive $W || continue
+    any=1; stop_one $W || rc=1
+  done
+  (( any )) || print -r -- "no worker is running"
+  exit $rc
+fi
+[[ -n $(orch_worker_field $run $target 1) ]] || orch_die "orch-stop: $target not in workers.tsv"
+stop_one $target

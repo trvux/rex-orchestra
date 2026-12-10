@@ -1,0 +1,120 @@
+#!/bin/zsh
+# orch-status [<run>]: one screen about a run, to pick it up again (e.g. after /clear). Read-only.
+# Without <run>: the run named by <runs>/CURRENT.<id of $REX_BLOCK>.
+# Shows the run, approval, one row per worker, cost against the budget caps, the review verdict, and a
+# "next:" line saying what the orchestrator should do. Exit 0; 1 when there is no such run.
+source ${0:A:h}/_orch-common
+(( $# <= 1 )) || orch_die "usage: orch-status [<run>]"
+if (( $# )); then run=${1:A}
+else
+  [[ $REX_BLOCK == block:* ]] || orch_die "orch-status: REX_BLOCK unset (not inside Rex): give the run dir, orch-status <run>"
+  ptr=$(orch_runs_root)/CURRENT.${REX_BLOCK#block:}
+  [[ -s $ptr ]] || orch_die "orch-status: no current run for this block ($ptr missing): give the run dir"
+  run=$(head -1 $ptr)
+fi
+[[ -f $run/run.env && -f $run/workers.tsv ]] || orch_die "orch-status: $run is not a run dir"
+project=$(orch_env_get $run PROJECT) slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)
+head=$(git -C $project rev-parse --verify -q "refs/heads/$branch^{commit}" 2>/dev/null)
+
+print -r -- "run       $slug  ($run)"
+[[ -f $run/APPROVED ]] && approved="yes ($(<$run/APPROVED))" || approved="no"
+print -r -- "approved  $approved"
+
+# cost per worker: cost_usd is cumulative over a resumed session (same rule as orch-usage)
+typeset -A cost
+total=0
+if [[ -f $run/metrics.tsv ]]; then
+  for line in ${(f)"$(awk -F'\t' 'NR>1 {
+      t = $9 + 0; c = t
+      if ($14 != "" && t > 0) { if (t >= prev[$14]) c = t - prev[$14]; prev[$14] = t }
+      sum[$1] += c; all += c
+    } END { for (w in sum) printf "%s %.4f\n", w, sum[w]; printf "= %.4f\n", all }' $run/metrics.tsv)"}; do
+    if [[ ${line%% *} == '=' ]]; then total=${line##* }; else cost[${line%% *}]=${line##* }; fi
+  done
+fi
+
+# since_turn <W> <pattern>: last log.md line matching pattern written after W's latest turn began
+since_turn() {
+  [[ -f $run/log.md ]] || return 0
+  awk -v start=" $1: account " -v pat="$2" 'index($0, start){v=""} index($0, pat){v=$0} END{print v}' $run/log.md
+}
+
+# the first action found of each kind is kept
+died= todo= merge= running= reviewer= reviewer_state=
+print
+printf '%-4s %-12s %-8s %-28s %-5s %-8s %-6s %s\n' W role model state fixes verified merged cost
+for W in ${(f)"$(cut -f1 $run/workers.tsv)"}; do
+  role=$(orch_worker_field $run $W 3) model=$(orch_worker_field $run $W 4) wt=$(orch_worker_field $run $W 10)
+  ev=$(awk -F'\t' -v w=$W '$1==w{e=$2; s=$4; d=$6} END{print e"|"s"|"d}' $run/events.tsv 2>/dev/null)
+  parts=("${(@s:|:)ev}")
+  kind=$parts[1] sub=$parts[2] denials=${parts[3]#denials=}
+  fixes=$(awk -F'\t' -v w=$W '$1==w && $2=="fix"{n++} END{print n+0}' $run/resumes.tsv 2>/dev/null)
+  fixes=${fixes:-0}
+  verified=no; grep -qxF -- $W $run/verified.txt 2>/dev/null && verified=yes
+  merged=no
+  if [[ $wt == '-' ]]; then merged=-
+  elif grep -qxF -- $W $run/merged.txt 2>/dev/null; then
+    merged=yes
+    # new commits after the merge (resumed worker): not merged any more
+    if git -C $project show-ref --quiet refs/heads/orch/$slug/$W && [[ -n $head ]] \
+      && ! git -C $project merge-base --is-ancestor orch/$slug/$W $head 2>/dev/null; then merged=no; fi
+  fi
+  case $kind in
+    started)
+      $ORCH_BIN/orch-stop --alive $run $W
+      if (( $? == 1 )); then state="died"; else state=running; fi ;;
+    finished)
+      if [[ $sub == stopped ]]; then state=stopped; else state="finished $sub"; fi ;;
+    *) state="not started" ;;
+  esac
+  printf '%-4s %-12s %-8s %-28s %-5s %-8s %-6s $%.2f\n' $W "${role[1,12]}" $model "$state" $fixes/2 $verified $merged ${cost[$W]:-0}
+
+  if [[ -f $run/$W.sha ]]; then   # made by orch-review: judged by the verdict, not verify/merge
+    reviewer=$W reviewer_state=$state
+    continue
+  fi
+  if [[ $state == died ]]; then : ${died:="orch-stop $run $W  (its process is gone without reporting)"}
+  elif [[ $state == running ]]; then running+="${running:+ }$W"
+  elif [[ $merged == yes ]]; then :
+  elif [[ $verified == yes ]]; then
+    [[ $wt != '-' ]] && : ${merge:="orch-merge $run $W"}
+  elif [[ $state == "not started" ]]; then : ${todo:="$W has not reported a start: check its pane"}
+  else
+    if (( fixes >= 2 )); then again="$W used both fix resumes: ask the user"
+    else again="orch-worker-resume $run $W -- '<what to fix>'"; fi
+    if [[ $sub == limit ]]; then : ${todo:="$W is out of quota: switch account or wait, then orch-worker-resume $run $W -- continue"}
+    elif [[ $sub == stopped ]]; then : ${todo:="$W was stopped: ask the user before going on (orch-worker-resume $run $W)"}
+    elif [[ $denials == <1-> ]]; then : ${todo:="$W was denied a permission: ask the user (see result-$W.md), then orch-worker-resume $run $W --allow <tool> -- continue"}
+    elif [[ $(since_turn $W " verify $W: ") == *failed* ]]; then : ${todo:="$W failed verify: $again"}
+    else : ${todo:="orch-verify $run $W"}; fi
+  fi
+done
+
+print
+budgets=$(awk -F'\t' '{t+=$8} END{printf "%g", t+0}' $run/workers.tsv)
+printf 'cost      $%.2f spent; worker budgets $%s of cap $%s (ORCH_MAX_BUDGET)\n' $total $budgets ${ORCH_MAX_BUDGET:-10}
+v= sha=
+[[ -f $run/verdict ]] && IFS=$'\t' read -r v sha < $run/verdict
+if [[ -z $v ]]; then review="no verdict"
+elif [[ $sha == $head ]]; then review="$v at ${sha[1,7]} (matches HEAD)"
+else review="$v at ${sha[1,7]} (stale: HEAD is ${head[1,7]})"; fi
+print -r -- "review    $review"
+
+if [[ -n $died ]]; then next=$died
+elif [[ -n $todo ]]; then next=$todo
+elif [[ -n $merge ]]; then next=$merge
+elif [[ -n $running ]]; then next="wait for $running (orch-listen $run)"
+elif [[ ! -s $run/workers.tsv ]]; then
+  if [[ -f $run/APPROVED ]]; then next="start the workers (orch-worker-start $run ...)"
+  else next="get the user's approval of the plan, then orch-approve $run"; fi
+elif [[ $reviewer_state == running ]]; then next="wait for reviewer $reviewer (orch-listen $run)"
+elif [[ $reviewer_state == died ]]; then next="orch-stop $run $reviewer  (its process is gone without reporting)"
+elif [[ -n $v && $sha == $head ]]; then
+  if [[ $v != PASS ]]; then next="review failed: fix what result-$reviewer.md reports, then orch-review $run"
+  elif grep -F ' ship: PR ' $run/log.md 2>/dev/null | grep -qF "(${sha[1,7]})"; then next="shipped: hand over to the user"
+  else next="orch-ship $run"; fi
+elif [[ -z $v && $reviewer_state == finished* && $(cat $run/$reviewer.sha) == $head \
+  && -z $(since_turn $reviewer " review: no verdict") ]]; then next="orch-review $run --collect"
+elif [[ -s $run/review.md ]]; then next="orch-review $run"
+else next="write $run/review.md, then orch-review $run"; fi
+print -r -- "next: $next"
