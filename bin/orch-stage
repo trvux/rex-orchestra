@@ -1,0 +1,76 @@
+#!/bin/zsh
+# orch-stage <run>: staging gate for the run branch, required by orch-ship when <run>/stage.md exists.
+# stage.md: one "STAGE: <cmd>" line per command (full test suite, build, smoke test), run in order with zsh -c,
+# stopping at the first failure. Optional "LINK: <paths>" lines symlink gitignored paths of the project (same rules
+# as orch-worker-start: relative, inside the project).
+# Commands run in <run>/wt-stage, a detached worktree of the run branch HEAD recreated each time, so untracked or
+# leftover files cannot make them pass. Each has a timeout (ORCH_STAGE_TIMEOUT seconds, default 600); output goes
+# to <run>/stage.log. The worktree is kept for trying the result by hand.
+# Writes <run>/staged "<PASS|FAIL><TAB><sha>", prints it and then WORKTREE<TAB>path.
+# Exit 0 PASS · 1 FAIL or error · 2 no stage.md or no STAGE line · 128+signal when interrupted (no staged file).
+source ${0:A:h}/_orch-common
+(( $# == 1 )) || orch_die "usage: orch-stage <run>"
+run=${1:A}
+[[ -f $run/run.env ]] || orch_die "orch-stage: $run is not a run dir"
+project=$(orch_env_get $run PROJECT) branch=$(orch_env_get $run BRANCH)
+nothing() { print -u2 -r -- "orch-stage: $*"; exit 2; }
+[[ -f $run/stage.md ]] || nothing "no $run/stage.md"
+cmds=(${(f)"$(sed -n 's/^STAGE:[[:space:]]*//p' $run/stage.md | sed 's/[[:space:]]*$//')"})
+(( $#cmds )) || nothing "no 'STAGE: <cmd>' line in $run/stage.md"
+links=(${=$(sed -n 's/^LINK:[[:space:]]*//p' $run/stage.md | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//')})
+for l in $links; do
+  [[ $l != /* && $l != ".." && $l != ../* && $l != */../* && $l != */.. ]] || orch_die "orch-stage: LINK '$l' must be a relative path inside the project (no '..', not absolute)"
+done
+limit=${ORCH_STAGE_TIMEOUT:-600}
+head=$(git -C $project rev-parse --verify -q "refs/heads/$branch^{commit}") || orch_die "orch-stage: no branch $branch"
+
+# an earlier result must not survive a run that does not finish
+rm -f $run/staged
+wt=$run/wt-stage
+if [[ -e $wt ]]; then
+  git -C $project worktree remove --force $wt >/dev/null 2>&1
+  rm -rf "${wt:?}"
+fi
+git -C $project worktree prune
+git -C $project worktree add -q --detach $wt $head || orch_die "orch-stage: worktree add failed"
+for l in $links; do
+  l=${l%/}
+  [[ -e $project/$l && ! -e $wt/$l && ! -L $wt/$l ]] || continue
+  mkdir -p $wt/${l:h} && ln -s $project/$l $wt/$l
+done
+
+log=$run/stage.log
+: > $log
+cpid=
+interrupted() { # signal number
+  trap '' INT TERM HUP
+  # timeout forwards TERM to the whole process group of the command
+  [[ -n $cpid ]] && { kill -TERM $cpid 2>/dev/null; wait $cpid 2>/dev/null; }
+  orch_log $run "stage: interrupted"
+  exit $(( 128 + $1 ))
+}
+trap 'interrupted 1' HUP
+trap 'interrupted 2' INT
+trap 'interrupted 15' TERM
+result=PASS failed= code=0
+for c in $cmds; do
+  print -r -- "\$ $c" >> $log
+  # in the background + wait, so a signal is handled at once rather than after the command ends
+  (trap - INT QUIT; cd $wt && exec timeout -k 5 $limit zsh -c "$c") < /dev/null >> $log 2>&1 &
+  cpid=$!
+  wait $cpid; code=$?
+  cpid=
+  print -r -- "-> exit $code" >> $log
+  (( code )) && { result=FAIL failed=$c; break; }
+done
+print -r -- "$result"$'\t'"$head" > $run/staged.tmp && mv $run/staged.tmp $run/staged || orch_die "orch-stage: cannot write $run/staged"
+cat $run/staged
+print -r -- "WORKTREE"$'\t'"$wt"
+if [[ $result == PASS ]]; then
+  orch_log $run "stage: PASS (${head[1,7]})"
+  exit 0
+fi
+(( code == 124 )) && why="timed out after ${limit}s" || why="exit $code"
+print -u2 -r -- "orch-stage: '$failed' failed ($why), see $log"
+orch_log $run "stage: FAIL (${head[1,7]}): '$failed' $why"
+exit 1

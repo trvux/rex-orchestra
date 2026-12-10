@@ -2,7 +2,11 @@
 # orch-worker-exec <run> <W> [--resume SID] [--allow TOOL]... -- <prompt>
 # Runs one headless worker turn-set in the current pane (design §5.3, §11):
 # stream -> <run>/<W>.<n>.jsonl, readable progress -> pane, then result-<W>.md, metrics.tsv, events.tsv.
+# While it runs, <run>/<W>.pid holds "<pid>\n<start time>" and stays locked by this process (a free lock or another
+# start time = the pid was reused); <run>/<W>.pids lists the pipeline processes. orch-stop uses both and leaves
+# <run>/<W>.stop, which turns this turn's subtype into "stopped". All three are removed on exit.
 source ${0:A:h}/_orch-common
+zmodload zsh/system || orch_die "orch-worker-exec: cannot load zsh/system"
 run=${1:A} W=$2; shift 2
 resume="" allow=()
 while (( $# )); do
@@ -27,6 +31,14 @@ rstatus() { # state msg
 }
 n=$(( $(awk -F'\t' -v w=$W '$1==w && $2=="started"' $run/events.tsv | wc -l) + 1 ))
 log=$run/$W.$n.jsonl
+pidf=${run:?}/${W:?}.pid kids=${run:?}/${W:?}.pids stopf=${run:?}/${W:?}.stop
+rm -f -- "${stopf:?}" "${kids:?}"   # left over from a turn that was killed
+# lock before the file gets its name, so nobody ever sees it unlocked
+print -r -- "$$"$'\n'"$($ORCH_BIN/orch-stop --start-time $$)" > $pidf.tmp && zsystem flock -f pidlock $pidf.tmp && mv $pidf.tmp $pidf \
+  || orch_die "orch-worker-exec: cannot write $pidf"
+trap 'rm -f -- "${pidf:?}" "${kids:?}" "${stopf:?}"' EXIT
+# spawn <cmd...>: (in a subshell) note the pid, then become the command
+spawn() { print -r -- $sysparams[pid] >> $kids; exec "$@"; }
 print -r -- "$W"$'\tstarted\t'"$n" >> $run/events.tsv
 
 cmd=(${ORCH_CLAUDE:-claude} -p "$prompt"
@@ -80,7 +92,7 @@ else
   rm -f $run/$W.account
 fi
 orch_log $run "$W: account $who"
-$cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
+( [[ -e $stopf ]] || spawn $cmd ) < /dev/null 2>>$run/$W.$n.err | ( spawn tee $log ) | ( spawn jq -rR --unbuffered '
   fromjson? |
   if .type == "assistant" then
     (.message.content[]? |
@@ -88,18 +100,29 @@ $cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
       elif .type == "text" and (.text|length) > 0 then "  · \(.text | gsub("\n"; " ") | .[0:140])"
       else empty end)
   elif .type == "result" then "■ \(.subtype) · \(.num_turns) turns · \(.duration_ms/1000|floor)s · $\(.total_cost_usd)"
-  else empty end'
+  else empty end' )
 code=$pipestatus[1]
+: > $kids   # empty = the pipeline is over: orch-stop leaves our helpers alone while we write the result (builtin only)
+stopped=""
+[[ -e $stopf ]] && stopped=1
 
 res=$(jq -c 'select(.type=="result")' $log 2>/dev/null | tail -1)
 # usage limit: only a failed turn counts (a successful one may just talk about rate limits)
 limit=""
-if [[ -z $res || $code != 0 ]] || print -r -- $res | jq -e '.subtype != "success" or .is_error == true' >/dev/null; then
+if [[ -z $stopped ]] && { [[ -z $res || $code != 0 ]] || print -r -- $res | jq -e '.subtype != "success" or .is_error == true' >/dev/null }; then
   { [[ -n $res ]] && print -r -- $res | jq -r '.result // "", (.errors[]? | tostring)'; cat $run/$W.$n.err; } 2>/dev/null \
     | grep -qiE 'hit your limit|usage limit|rate limit' && limit=1
 fi
 limit_head=$'STATUS: failed\nSUMMARY: out of quota (usage limit); switch account or wait for the reset, then resume'
-if [[ -n $res ]]; then
+if [[ -n $stopped ]]; then
+  subtype=stopped
+  print -r -- $'STATUS: failed\nSUMMARY: stopped by orch-stop' > $run/result-$W.md
+  # keep the session id (from the result or the init line) so the worker can still be resumed
+  sid=$(jq -rR 'fromjson? | .session_id // empty' $log 2>/dev/null | tail -1)
+  cost=$([[ -n $res ]] && print -r -- $res | jq -r '.total_cost_usd // empty')
+  print -r -- "$W"$'\t'"$n"$'\t'"$model"$'\t'"$effort"$'\t'"$subtype"$'\t'"$code"$'\t\t\t'"$cost"$'\t\t\t\t\t'"$sid"$'\t'"$account" >> $run/metrics.tsv
+  denials=0
+elif [[ -n $res ]]; then
   print -r -- $res | jq -r '.result // ""' > $run/result-$W.md
   [[ -s $run/result-$W.md ]] || print -r -- $'STATUS: failed\nSUMMARY: worker left no final message' > $run/result-$W.md
   subtype=$(print -r -- $res | jq -r .subtype)
@@ -130,7 +153,8 @@ print -r -- "$W"$'\tfinished\t'"$n"$'\t'"$subtype"$'\texit='"$code"$'\tdenials='
 {
   rstate=done rmsg=$(sed -n 's/^SUMMARY:[[:space:]]*//p' $run/result-$W.md | head -1)
   rstat=$(sed -n 's/^STATUS:[[:space:]]*//p' $run/result-$W.md | head -1)
-  if [[ $subtype == limit ]]; then rstate=blocked rmsg="out of quota"
+  if [[ $subtype == stopped ]]; then rstate=blocked rmsg="stopped"
+  elif [[ $subtype == limit ]]; then rstate=blocked rmsg="out of quota"
   elif (( ${denials:-0} > 0 )); then
     rstate=blocked
     rmsg="needs permission:  $(print -r -- $res | jq -r '[.permission_denials[]? | (.tool_name // "")] | first // ""' 2>/dev/null)"

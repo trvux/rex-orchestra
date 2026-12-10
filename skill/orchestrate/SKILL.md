@@ -21,8 +21,10 @@ Scripts: `$REPO/bin/` (call them by full path; written as `bin/` below). Design:
 - Do not approve permissions on the user's behalf.
 
 ## 2. Start
-1. `bin/orch-cleanup` (removes old runs > 7 days).
-2. If this session has no `map-usm` pane yet: `bin/orch-layout`.
+1. `bin/orch-doctor` (read-only preflight). Any `FAIL` line → tell the user how to fix it and stop; `warn` lines: mention only if they affect this task.
+2. `bin/orch-status` shows the current run of this block, if any (it errors when there is none). Picking up a run (e.g. after /clear): follow its `next:` line.
+3. `bin/orch-cleanup` (removes old runs > 7 days).
+4. If this session has no `map-usm` pane yet: `bin/orch-layout`.
 
 **The session is not fixed.** The user can drag you to another session at any time. Every script derives the session from your block (`ORCH_BLOCK` in `run.env`, default `$REX_BLOCK`) on each call; `SESSION` in `run.env` is only a snapshot. The task's tab follows you automatically (`orch-listen` checks every ~3 seconds, `orch-worker-start/resume/cleanup` check when called). The run pointer is `runs/CURRENT.<your block id>`. Don't memorize a session id or type `rex … -s <session>` yourself; if you need the id, use `bin/orch-sync-tab --session`.
 
@@ -42,7 +44,7 @@ Split only when the work can run in parallel, would bloat the context, or needs 
 4. Score each worker on 4 criteria, 0–2 each (volume, reasoning, autonomy, consequence — design §8). Record in `$RUN/log.md`: `- score W: a/b/c/d → one-line reason`.
 
 ## 5. Stop and ask for approval
-Summarize in ≤5 lines: how many workers, who does what, where the risks are, "see the map on the right". Also print the **total spending cap** = the sum of every worker's $ cap (column 5 of `orch-score`; 0–2 points $0.5, 3–4 $2, 5–6 $4, 7–8 $6), and mention that this is API pricing (a Pro plan counts it against quota). **Do not start any worker before approval.** After the user approves: `bin/orch-approve $RUN` (creates `$RUN/APPROVED`; without it `orch-worker-start` refuses). `orch-worker-start` also refuses when the total of caps already opened exceeds `ORCH_MAX_BUDGET` (default 10 USD); to raise it, the user must state the number explicitly, then run the command with `ORCH_MAX_BUDGET=<number>`.
+Summarize in ≤5 lines: how many workers, who does what, where the risks are, "see the map on the right". Also print the **total spending cap** = the sum of every worker's USD cap (column 5 of `orch-score`, in USD; 0–2 points: USD 0.5, 3–4: USD 2, 5–6: USD 4, 7–8: USD 6), and mention that this is API pricing (a Pro plan counts it against quota). **Do not start any worker before approval.** After the user approves: `bin/orch-approve $RUN` (creates `$RUN/APPROVED`; without it `orch-worker-start` refuses). `orch-worker-start` also refuses when the total of caps already opened exceeds `ORCH_MAX_BUDGET` (default 10 USD); to raise it, the user must state the number explicitly, then run the command with `ORCH_MAX_BUDGET=<number>`.
 
 ## 6. Run
 1. **Before starting workers**, start the Monitor tool running `bin/orch-listen $RUN` (maximum timeout; restart it when it expires; after a restart you will see the old lines again — skip the W you already handled). Never poll.
@@ -52,6 +54,7 @@ Summarize in ≤5 lines: how many workers, who does what, where the risks are, "
    - **`--size N`** (1–100, set on the group's first worker; always beats the map): use it when the group's worker count differs from the map's, e.g. when splitting into several groups.
    - No `--size` and the map gives N < 2: panes alternate right/below, each time splitting the last pane 50%.
    **Network:** the worker sandbox has no network access by default; if the task needs a domain, set `ORCH_ALLOW_DOMAINS="domain1 domain2"` before `orch-worker-start` (design §12). Use `ORCH_NO_SANDBOX=1` only when the project needs something the sandbox blocks (e.g. the Rex socket) **and** the user agrees.
+3. **While workers run:** `bin/orch-status $RUN` gives one screen of state and the next action. To stop a worker (the user asks, it is off track, or status says it died): `bin/orch-stop $RUN <W>` or `--all`. Ask the user before resuming a stopped worker.
 
 ## 7. When a line `W finished n subtype exit=… denials=…` arrives
 **`subtype` is `limit` (out of quota):** don't verify, don't count it as a fix attempt. Mark the card `!`, note "out of quota", tell the user to switch accounts (or wait for the reset), then `bin/orch-worker-resume $RUN W -- "Continue."`. Don't switch accounts while workers are running. The prompt cache is not shared between accounts (switching means writing the cache again) → batch the resumes and finish them **before** switching; a resume that prints `ACCOUNT-CHANGED` means that turn paid to rewrite the cache.

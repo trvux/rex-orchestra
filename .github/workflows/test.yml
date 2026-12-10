@@ -18,4 +18,7 @@ jobs:
         with:
           go-version-file: orchmap/go.mod
           cache-dependency-path: orchmap/go.sum
+      # `timeout` is missing on older macOS; coreutils provides it.
+      - run: |
+          command -v timeout >/dev/null || { brew install coreutils && echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"; }
       - run: zsh tests/run.sh --no-rex

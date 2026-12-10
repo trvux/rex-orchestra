@@ -1,0 +1,44 @@
+#!/bin/zsh
+# orch-doctor: preflight check of this machine and clone. Read-only.
+# One line per check: <name><TAB>ok|FAIL|warn<TAB>detail, for: rex jq git claude timeout perl gh go skill in-rex.
+# Exit 1 iff any check is FAIL (warn does not fail); 2 on usage error.
+# ORCH_CLAUDE / ORCH_GH override the claude / gh commands.
+(( $# == 0 )) || { print -u2 "usage: orch-doctor"; exit 2; }
+root=${0:A:h:h}
+fails=0
+out() { print -r -- "$1"$'\t'"$2"$'\t'"$3"; [[ $2 == FAIL ]] && fails=$((fails+1)); return 0; }
+
+for c in rex jq git claude timeout perl; do
+  cmd=$c; [[ $c == claude ]] && cmd=${ORCH_CLAUDE:-claude}
+  if p=$(command -v $cmd); then out $c ok $p; else out $c FAIL "$cmd not found on PATH"; fi
+done
+
+gh=${ORCH_GH:-gh}
+if ! command -v $gh >/dev/null; then out gh warn "not found: orch-ship cannot open a PR"
+elif ! command -v timeout >/dev/null; then out gh warn "login not checked (no timeout command)"
+elif ! timeout 10 $gh auth status >/dev/null 2>&1 < /dev/null; then
+  out gh warn "not logged in (gh auth login): orch-ship cannot open a PR"
+else out gh ok "logged in"; fi
+
+# go: new enough to build orchmap, or an orchmap binary that orch-map will not need to rebuild
+src=$root/orchmap
+need=$(sed -n 's/^go[[:space:]][[:space:]]*\([0-9.]*\).*/\1/p' $src/go.mod 2>/dev/null | head -1)
+have=
+command -v go >/dev/null && have=$(GOTOOLCHAIN=local go version 2>/dev/null < /dev/null | sed -n 's/.*[[:space:]]go\([0-9][0-9.]*\).*/\1/p')
+autoload -Uz is-at-least
+if [[ -n $have && -n $need ]] && is-at-least $need $have; then out go ok "go $have (needs $need)"
+elif [[ -x $src/orchmap && -z $(find $src -name '*.go' -newer $src/orchmap -print 2>/dev/null) ]]; then
+  out go ok "orchmap binary is up to date"
+else
+  out go FAIL "need go >= ${need:-?} (have ${have:-none}) or an up-to-date $src/orchmap"
+fi
+
+link=$HOME/.claude/skills/orchestrate want=$root/skill/orchestrate
+if [[ -L $link && ${link:A} == ${want:A} ]]; then out skill ok "$link -> $want"
+elif [[ -L $link ]]; then out skill FAIL "$link points at ${link:A}, not this clone: run $root/bin/orch-install"
+elif [[ -e $link ]]; then out skill FAIL "$link is not a symlink: move it away, then run $root/bin/orch-install"
+else out skill FAIL "$link missing: run $root/bin/orch-install"; fi
+
+if [[ $REX_BLOCK == block:* ]]; then out in-rex ok $REX_BLOCK
+else out in-rex warn "not inside Rex (REX_BLOCK unset): runs can only be started from a Rex pane"; fi
+(( fails == 0 ))

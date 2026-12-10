@@ -10,6 +10,7 @@ Only Rex + Claude Code are supported.
 - Rex
 - [Claude Code](https://claude.com/claude-code) (`claude`)
 - `jq`, `git`
+- `timeout` (if your macOS lacks it: `brew install coreutils` and add its `gnubin` to `PATH`)
 - `gh`, logged in, for opening PRs
 - Go 1.24+, to build the map viewer (`orchmap/`)
 
@@ -34,10 +35,38 @@ Start Claude Code inside a Rex pane, in a git project with no uncommitted change
 1. **Plan.** The Orchestrator writes a task map (shown in panes beside it) and a brief per worker, then waits for your approval. No worker starts before that.
 2. **Workers.** Each runs in its own pane and worktree, sandboxed, with a spending cap. The total across a run is limited to $10 unless you raise it (`ORCH_MAX_BUDGET`). Dollar figures are API prices; on a subscription plan, usage counts against your quota.
 3. **Verify.** `orch-verify` checks each result itself (exit status, permission denials, commit, file scope, and the brief's check command). Passing branches are merged one at a time into the run branch.
-4. **Independent review.** A fresh reviewer that did not write the code tries the merged result and returns `PASS` or `FAIL` for that exact commit.
-5. **PR.** `orch-ship` pushes the branch to `origin` and opens a PR only if the review passed for the current commit. It never merges, tags, deploys or force pushes.
+4. **Staging and review.** `orch-stage` runs the test, build and smoke commands in a clean worktree. Then a fresh reviewer that did not write the code tries the merged result and returns `PASS` or `FAIL` for that exact commit.
+5. **PR.** `orch-ship` pushes the branch to `origin` and opens a PR only if the review (and staging, when `stage.md` exists) passed for the current commit. It never merges, tags, deploys or force pushes.
 
 Run data goes to `runs/` inside the clone (override with `ORCH_RUNS`).
+
+## Commands
+
+The Orchestrator runs these for you; all are in `bin/`, and `<run>` is the run directory.
+
+**Plan**
+- `orch-run-new <project> "<task>"`: create a run.
+- `orch-map`: update and view the task map.
+- `orch-score`: turn four scores into model, effort and caps.
+- `orch-approve <run>`: record your approval of the plan.
+
+**Run**
+- `orch-worker-start`, `orch-worker-resume`: start or continue a worker.
+- `orch-listen <run>`: report workers as they finish.
+- `orch-verify <run> <W>`, `orch-merge <run> <W>`: check a worker, then merge it.
+
+**Safety**
+- `orch-stage <run>`: run the `STAGE:` commands of `<run>/stage.md` on a clean checkout.
+- `orch-review <run>`: independent review.
+- `orch-ship <run>`: open the PR.
+- `orch-rollback <run> <W>`: revert a merged worker. With `--shipped`, prepare a local revert branch for a merged PR (nothing is pushed).
+
+**Operate**
+- `orch-doctor`: check that this machine and clone are ready.
+- `orch-status [<run>]`: workers, cost, verdict and the next step.
+- `orch-stop <run> <W>|--all`: stop running workers.
+- `orch-usage <run>`: tokens and cost.
+- `orch-cleanup`: remove old runs.
 
 ## Limitations
 

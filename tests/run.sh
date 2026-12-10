@@ -7,7 +7,7 @@ fail=0
 norex=
 [[ $1 == --no-rex ]] && { norex=1; shift; }
 # Test files that run without Rex (some only in part: they print their own SKIP line). A new test is skipped until listed.
-NOREX_TESTS=(fake_claude install runsh_guard sandbox score usage)
+NOREX_TESTS=(doctor fake_claude install ops rollback runsh_guard sandbox score skill_text stage usage)
 unset ORCH_TEST_NO_REX
 export ORCH_TEST_RUN=r$$   # test sessions are labelled orchtest-$ORCH_TEST_RUN-...: other suite runs are not our leftovers
 # Leak guard: snapshot "session<TAB>window_id<TAB>label" of every session that is NOT orchtest*, before and after.
