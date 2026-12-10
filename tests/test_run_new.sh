@@ -8,11 +8,10 @@ assert_eq lam-auth "$(orch_slug 'Làm Auth')" "slug vi"
 assert_eq dang-nhap-jwt "$(orch_slug '  Đăng nhập: JWT!! ')" "slug đ + punctuation"
 
 # one orchestrator session plays the user's session; runs must not add sessions
-osj=$(rex new orchtest-orch --json --cwd /tmp)
+osj=$(rex new $T_PREFIX-orch --json --cwd /tmp)
 export ORCH_SESSION=$(print -r -- $osj | jq -r .session_id)
 export REX_BLOCK=$(print -r -- $osj | jq -r '.initial_windows[0].block_ids[0]')
-nsess() { rex ls --json | jq '[.sessions[] | select(.label|startswith("orchtest"))] | length'; }
-ns0=$(nsess); nw0=$(rex window ls -s $ORCH_SESSION --json | jq '.windows | length')
+ns0=$(nsess_own); nw0=$(rex window ls -s $ORCH_SESSION --json | jq '.windows | length')
 
 repo=$(mk_repo)
 run=$(orch-run-new $repo "orchtest Làm Auth"); code=$?
@@ -24,7 +23,7 @@ assert_eq $ORCH_SESSION "$(orch_env_get $run SESSION)" "SESSION = orchestrator s
 assert_eq $REX_BLOCK "$(orch_env_get $run ORCH_BLOCK)" "ORCH_BLOCK"
 assert_eq "" "$(orch_env_get $run SHELL_BLOCK)" "no SHELL_BLOCK"
 assert_eq "" "$(orch_env_get $run WINDOW)" "no WINDOW before first worker"
-assert_eq $ns0 "$(nsess)" "no new session"
+assert_eq $ns0 "$(nsess_own)" "no new session"
 assert_eq $nw0 "$(rex window ls -s $ORCH_SESSION --json | jq '.windows | length')" "no new tab"
 assert_eq orchtest-lam-auth "$(orch_env_get $run SLUG)" "SLUG"
 assert_eq orch/orchtest-lam-auth/main "$(orch_env_get $run BRANCH)" "BRANCH"
@@ -51,9 +50,9 @@ n_before=$(ls $ORCH_RUNS | wc -l)
 env -u ORCH_SESSION -u REX_BLOCK $BIN/orch-run-new $repo "orchtest nosession" >/dev/null 2>&1
 assert_eq 1 $? "no session -> 1"
 assert_eq $n_before "$(ls $ORCH_RUNS | wc -l)" "no session creates nothing"
-assert_eq $ns0 "$(nsess)" "still no new session"
+assert_eq $ns0 "$(nsess_own)" "still no new session"
 # two orchestrator sessions -> two separate pointers
-osj2=$(rex new orchtest-orch2 --json --cwd /tmp)
+osj2=$(rex new $T_PREFIX-orch2 --json --cwd /tmp)
 sidB=$(print -r -- $osj2 | jq -r .session_id)
 BLKB=$(print -r -- $osj2 | jq -r '.initial_windows[0].block_ids[0]')
 runA2=$(orch-run-new $repo "orchtest ptr one")

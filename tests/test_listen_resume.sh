@@ -4,7 +4,7 @@ source $BIN/_orch-common
 export ORCH_RUNS=$(mk_tmp)/runs
 tmp=$(mk_tmp)
 export FAKE_ARGS_LOG=$tmp/args
-osj=$(rex new orchtest-orch --json --cwd /tmp)
+osj=$(rex new $T_PREFIX-orch --json --cwd /tmp)
 export ORCH_SESSION=$(print -r -- $osj | jq -r .session_id)
 export REX_BLOCK=$(print -r -- $osj | jq -r '.initial_windows[0].block_ids[0]')
 repo=$(mk_repo)
@@ -25,7 +25,7 @@ assert_eq $'A\tstarted\t1\nA\tfinished\t1\tsuccess\texit=0\tdenials=0' "$(cat $t
 
 # --- a6: orch-listen drags the run's tab after the orchestrator, silently
 sA=$ORCH_SESSION
-sB=$(rex new orchtest-orchB --json --cwd /tmp | jq -r .session_id)
+sB=$(rex new $T_PREFIX-orchB --json --cwd /tmp | jq -r .session_id)
 runL=$(orch-run-new $repo "orchtest listen drag"); slugL=$(orch_env_get $runL SLUG)
 print "OWNS: -" > $runL/brief-A.md
 orch-worker-start $runL A x 0 0 0 0 >/dev/null 2>&1

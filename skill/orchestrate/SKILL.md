@@ -36,8 +36,11 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
    **Chia nhóm:** mỗi nhóm là một tab, mỗi việc là một pane; gợi ý chia nhóm theo lát/cột của bản đồ. Hai cách, chọn theo việc đã biết số worker của nhóm chưa:
    - **Có `--size N`** (N = số worker của nhóm, 1–100, đặt ở worker đầu của nhóm): pane dựng thành lưới C×R đều, C = round(√(1.5N)) cột, R = ⌈N/C⌉ hàng (6 → 3×2, 60 → 10×6).
    - **Không `--size`:** pane xen kẽ right/below, mỗi lần chia 50% pane cuối. Chỉ hợp nhóm nhỏ; 60 pane xen kẽ thì pane cuối nhỏ dần tới mức không nhìn thấy.
+   **Mạng:** sandbox của worker mặc định không ra mạng; việc cần domain nào thì đặt `ORCH_ALLOW_DOMAINS="domain1 domain2"` trước `orch-worker-start` (design §12). `ORCH_NO_SANDBOX=1` chỉ khi project cần thứ sandbox chặn (vd socket Rex) **và** người dùng đồng ý.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`
+**`subtype` là `limit` (hết quota):** không verify, không tính lần sửa. Thẻ `!`, note "hết quota", bảo người dùng đổi account (hoặc chờ reset) rồi `bin/orch-worker-resume $RUN W -- "Làm tiếp."`. Không đổi account khi đang có worker chạy. Prompt cache không dùng chung giữa account (đổi là phải ghi lại cache) → gom các resume làm xong **trước khi** đổi; resume in `ACCOUNT-CHANGED` nghĩa là lượt đó trả phí ghi lại cache.
+
 0. Nếu `result-W.md` có `STATUS: blocked` (dù verify FAIL): thẻ `!`, `bin/orch-map note $RUN/map.md <id> "<lý do 1 dòng>"`, hỏi người dùng. **Không resume sửa.** Chỉ resume sửa khi worker báo done mà verify FAIL.
 1. `bin/orch-verify $RUN W` (in từng dòng check, có check `trailer`; đạt thì ghi `$RUN/verified.txt`). **Đây là thứ quyết định, không phải lời worker.**
 2. **Đạt hết:** đọc `$RUN/result-W.md` phần trên `---` thôi. `bin/orch-map set $RUN/map.md <id> x`. Với mỗi DECISIONS lệch kế hoạch: `bin/orch-map note $RUN/map.md <id> "<1 dòng>"`. Rồi `bin/orch-merge $RUN W`:
@@ -49,7 +52,7 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 5. Mỗi lần đổi thẻ → TUI tự cập nhật; không cần kể trong chat.
 
 ## 8. Bàn giao (design §6.3)
-Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker: `$RUN/metrics.tsv`.
+Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker (token, cache, cost theo lượt/worker/account): chạy `bin/orch-usage $RUN`.
 
 ## 9. Kết thúc
 Người dùng nhận bàn giao → đóng **mọi** tab của việc: với mỗi dòng `WINDOW*=<tên>` trong `$RUN/run.env` (`WINDOW=` là tab của run, `WINDOW.<slug nhóm>=` là tab của từng nhóm) chạy `rex window close -s $(bin/orch-sync-tab --session) <id>`, id là giá trị sau dấu `=`. Session của Orchestrator giữ nguyên, không kill. Hoặc để `bin/orch-cleanup` dọn (nó đóng mọi tab `WINDOW*` của run, chỉ khi nhãn tab khớp). Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.

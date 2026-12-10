@@ -90,7 +90,7 @@ print -r -- "$W"$'\t-\t'"$role"$'\t'"$model"$'\t'"$effort"$'\t'"$perm"$'\t'"$tur
 prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Không ghi Co-Authored-By (hay bất kỳ trailer đồng tác giả nào) vào commit. Không chạy lệnh ngoài phạm vi project. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
 # env the pane needs (tests point ORCH_CLAUDE at a fake); the Rex server does not inherit our env
 envs=()
-for v in ORCH_CLAUDE ORCH_RUNS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
+for v in ORCH_CLAUDE ORCH_RUNS ORCH_NO_SANDBOX ORCH_ALLOW_DOMAINS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
 inner="${(q)ORCH_BIN}/orch-worker-exec ${(q)run} ${(q)W} -- ${(q)prompt}; exec zsh -i"
 # rollback: remove only what this call created (row W, wt-W, branch orch/<slug>/W, W.pre)
 rollback() {
