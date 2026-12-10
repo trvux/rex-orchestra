@@ -18,6 +18,12 @@ Scripts: `~/Documents/rex-orchestra/bin/` (gọi bằng đường dẫn đầy �
 
 **Session không cố định.** Người dùng có thể kéo mày sang session khác bất cứ lúc nào. Mọi script suy session từ block của mày (`ORCH_BLOCK` trong `run.env`, mặc định `$REX_BLOCK`) ở mỗi lần gọi; `SESSION` trong `run.env` chỉ là ảnh chụp. Tab của việc tự đi theo mày (`orch-listen` kiểm mỗi ~3 giây, `orch-worker-start/resume/cleanup` kiểm khi gọi). Con trỏ run là `runs/CURRENT.<block id của mày>`. Đừng tự giữ id session trong đầu hay tự gõ `rex … -s <session>`; cần id thì `bin/orch-sync-tab --session`.
 
+## 2b. Chọn playbook
+Đọc `PRINCIPLES.md` (cạnh file này) và **đúng một** playbook, rồi làm theo thứ tự bước của nó:
+- `playbooks/bugfix.md`: sửa hành vi đang sai.
+- `playbooks/feature.md`: tính năng mới, và mọi việc không khớp cái khác.
+- `playbooks/ship.md`: branch của run đã xong, chỉ còn review và mở PR. Hai playbook trên tự dẫn tới nó ở cuối.
+
 ## 3. Bước 0: có nên chia?
 Chỉ chia khi việc song song được, làm phình ngữ cảnh, hoặc cần chuyên môn riêng. Chia **theo ngữ cảnh** (mỗi worker ôm trọn một cột USM, cả code lẫn test của nó), không cắt theo giai đoạn (planner/coder/tester). Không thoả → 1 worker. Worker song song phải có `OWNS` **không chồng nhau**; đụng nhau → chạy tuần tự (`<id`).
 
@@ -53,7 +59,7 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 5. Mỗi lần đổi thẻ → TUI tự cập nhật; không cần kể trong chat.
 
 ## 8. Bàn giao (design §6.3)
-Hết thẻ của lát: vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · branch kết quả `orch/<slug>/main` (worktree `$RUN/wt-main`). Không merge vào branch của người dùng — người dùng tự làm. Số liệu worker (token, cache, cost theo lượt/worker/account): chạy `bin/orch-usage $RUN`.
+Hết thẻ của lát: chạy `playbooks/ship.md`. Khi bàn giao, vẽ lại `map.md` theo thực tế (đánh dấu chỗ khác kế hoạch). Trong chat chỉ **tầng 1, ≤5 dòng**: tới đâu · cần mày quyết gì · lệch kế hoạch gì · URL của PR (chưa có thì branch `orch/<slug>/main`, worktree `$RUN/wt-main`). Không merge vào branch của người dùng khi chưa được đồng ý. Số liệu worker (token, cache, cost theo lượt/worker/account): chạy `bin/orch-usage $RUN`.
 
 ## 9. Kết thúc
 Người dùng nhận bàn giao → đóng **mọi** tab của việc: với mỗi dòng `WINDOW*=<tên>` trong `$RUN/run.env` (`WINDOW=` là tab của run, `WINDOW.<slug nhóm>=` là tab của từng nhóm) chạy `rex window close -s $(bin/orch-sync-tab --session) <id>`, id là giá trị sau dấu `=`. Session của Orchestrator giữ nguyên, không kill. Hoặc để `bin/orch-cleanup` dọn (nó đóng mọi tab `WINDOW*` của run, chỉ khi nhãn tab khớp). Worktree/branch giữ lại; `orch-cleanup` lo thư mục run.
