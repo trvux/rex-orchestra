@@ -1,0 +1,31 @@
+#!/bin/zsh
+# orch-ship <run>: push the run branch to origin as orch/<slug> and open a PR (gh; ORCH_GH overrides the command).
+# Only when <run>/verdict (orch-review --collect) is PASS for the current HEAD of the run branch.
+# Prints the PR URL; otherwise REFUSED<TAB>reason, exit 6. Never merges, tags, deploys or force pushes.
+source ${0:A:h}/_orch-common
+(( $# == 1 )) || orch_die "usage: orch-ship <run>"
+run=${1:A}
+[[ -f $run/run.env ]] || orch_die "orch-ship: $run is not a run dir"
+project=$(orch_env_get $run PROJECT) slug=$(orch_env_get $run SLUG) branch=$(orch_env_get $run BRANCH)
+refuse() { print -r -- "REFUSED"$'\t'"$*"; orch_log $run "ship: từ chối ($*)"; exit 6; }
+
+[[ -f $run/verdict ]] || refuse "chưa có verdict (chạy orch-review rồi orch-review --collect)"
+IFS=$'\t' read -r v sha < $run/verdict
+[[ $v == PASS ]] || refuse "verdict là ${v:-trống}"
+head=$(git -C $project rev-parse --verify -q "refs/heads/$branch^{commit}") || refuse "không có branch $branch"
+[[ $sha == $head ]] || refuse "verdict cho ${sha[1,7]} nhưng HEAD là ${head[1,7]}: phải review lại"
+
+remote=orch/$slug
+# push the reviewed commit itself (the branch may move meanwhile); no '+', so never a forced update
+err=$(git -C $project push --no-follow-tags origin ${sha}:refs/heads/$remote 2>&1) \
+  || refuse "git push thất bại: $(print -r -- $err | grep -m1 -iE 'rejected|error|fatal')"
+body="Independent review: PASS at $sha."
+out=$(cd $project && ${ORCH_GH:-gh} pr create --head $remote --title $slug --body $body 2>&1); rc=$?
+url=$(print -r -- $out | grep -oE 'https?://[^[:space:]]+' | tail -1)
+# a second ship of the same branch: the push updated the open PR, gh reports its URL
+if (( rc != 0 )) && [[ $out != *"already exists"* || -z $url ]]; then
+  refuse "đã push $remote nhưng gh pr create thất bại: ${${(f)out}[1]}"
+fi
+[[ -n $url ]] || refuse "đã push $remote nhưng gh không trả URL"
+orch_log $run "ship: PR $url (${sha[1,7]})"
+print -r -- $url

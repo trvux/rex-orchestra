@@ -1,0 +1,70 @@
+#!/bin/zsh
+# orch-review <run>: independent reviewer for the run branch. Opens worker R<n> (clean context, sonnet, via
+# orch-worker-start: same sandbox and budget cap) in its own worktree detached at the run branch HEAD. The job
+# comes from <run>/review.md (user's original request, how to try it, pass criteria). Prints the block id.
+# Any earlier <run>/verdict is dropped.
+# orch-review <run> --collect: read the newest reviewer's result, write <run>/verdict "<PASS|FAIL><TAB><sha>"
+# and print it. Exit 0 PASS, 1 FAIL, 2 no verdict (not finished, run failed, no VERDICT line, or the reviewer
+# committed / changed tracked files).
+source ${0:A:h}/_orch-common
+(( $# == 1 )) || { (( $# == 2 )) && [[ $2 == --collect ]]; } || { print -u2 "usage: orch-review <run> [--collect]"; exit 2; }
+run=${1:A}
+[[ -f $run/run.env ]] || { print -u2 "orch-review: $run is not a run dir"; exit 2; }
+project=$(orch_env_get $run PROJECT) branch=$(orch_env_get $run BRANCH)
+
+if [[ $2 == --collect ]]; then
+  none() { print -u2 -r -- "orch-review: $*"; orch_log $run "review: không có phán quyết ($*)"; exit 2; }
+  rm -f "${run:?}/verdict"
+  # newest reviewer = last workers.tsv row that orch-review made (it has <W>.sha)
+  W=
+  for w in ${(f)"$(awk -F'\t' '$3=="reviewer"{print $1}' $run/workers.tsv)"}; do [[ -f $run/$w.sha ]] && W=$w; done
+  [[ -n $W ]] || none "chưa mở reviewer nào"
+  sha=$(<$run/$W.sha) wt=$(orch_worker_field $run $W 9)
+  [[ $(awk -F'\t' -v w=$W '$1==w{e=$2} END{print e}' $run/events.tsv) == finished ]] || none "$W chưa chạy xong"
+  [[ $(awk -F'\t' -v w=$W '$1==w{s=$5" "$6} END{print s}' $run/metrics.tsv) == "success 0" ]] || none "$W dừng vì lỗi, xem result-$W.md"
+  head=$(git -C $wt rev-parse HEAD 2>/dev/null) || none "không đọc được worktree của $W"
+  [[ $head == $sha ]] || none "$W đã commit hoặc đổi HEAD trong worktree"
+  dirty=$(git -C $wt status --porcelain --untracked-files=no) || none "không đọc được worktree của $W"
+  [[ -z $dirty ]] || none "$W đã sửa file được git theo dõi: ${${(f)dirty}[1]}"
+  lines=$(grep -E '^VERDICT: (PASS|FAIL)[[:space:]]*$' $run/result-$W.md 2>/dev/null)
+  [[ -n $lines ]] || none "result-$W.md không có dòng VERDICT"
+  [[ $lines == *FAIL* ]] && v=FAIL || v=PASS   # contradicting lines: FAIL wins
+  print -r -- "$v"$'\t'"$sha" > $run/verdict.tmp && mv $run/verdict.tmp $run/verdict || none "không ghi được verdict"
+  orch_log $run "review $W: $v tại ${sha[1,7]}"
+  cat $run/verdict
+  [[ $v == PASS ]]; exit
+fi
+
+[[ -s $run/review.md ]] || orch_die "orch-review: missing $run/review.md (original request, how to try it, pass criteria)"
+sha=$(git -C $project rev-parse --verify -q "refs/heads/$branch^{commit}") || orch_die "orch-review: no branch $branch"
+base=$(orch_env_get $run BASE)
+n=1
+while [[ -e $run/brief-R$n.md || -e $run/wt-R$n ]] || awk -F'\t' -v w=R$n '$1==w{f=1} END{exit !f}' $run/workers.tsv; do (( n++ )); done
+W=R$n
+{
+  print -r -- "# Brief $W — người kiểm độc lập
+Mày không viết bản này và không biết nó được làm thế nào. Việc của mày: quyết định nó có dùng được đúng như người dùng yêu cầu không.
+- Commit cần kiểm: $sha (thư mục hiện tại đang ở đúng commit này). Xem thay đổi: git diff $base $sha
+- Mặc định nghi ngờ: coi như nó hỏng cho tới khi tự mày thấy bằng chứng nó chạy. Không tin mô tả, commit message hay test có sẵn.
+- Chạy thử như người dùng thật, cả đường chính lẫn trường hợp lỗi.
+- Không kiểm được (thiếu công cụ, bị chặn, đề không rõ) nghĩa là FAIL.
+- Được tạo file tạm trong thư mục hiện tại. Cấm sửa file được git theo dõi, cấm commit, cấm push: làm vậy thì kết quả bị huỷ.
+
+## Kết quả (tin nhắn cuối, đúng khuôn; dòng VERDICT chỉ ghi một trong PASS hoặc FAIL)
+STATUS: done
+VERDICT: <PASS hoặc FAIL>
+SUMMARY: ≤3 dòng
+EVIDENCE: mỗi tiêu chí 1 dòng: lệnh đã chạy -> thấy gì
+
+## Đề kiểm (yêu cầu gốc, cách chạy thử, tiêu chí đạt)
+"
+  cat $run/review.md
+} > $run/brief-$W.md
+print -r -- $sha > $run/$W.sha
+rm -f "${run:?}/verdict"
+# scores 1 2 1 1 -> sonnet medium
+if ! block=$($ORCH_BIN/orch-worker-start --reviewer $sha $run $W reviewer 1 2 1 1); then
+  rm -f "${run:?}/brief-${W:?}.md" "${run:?}/${W:?}.sha"
+  exit 1
+fi
+print -r -- $block
