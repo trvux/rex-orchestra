@@ -2,7 +2,7 @@
 
 One person, one Orchestrator, many workers. You give a Claude Code session a task; it plans, splits the work among `claude -p` workers running in Rex panes (each in its own git worktree), checks their results, and opens a PR that passed an independent review.
 
-Only Rex + Claude Code are supported. The skill, scripts' log messages and design docs are written in Vietnamese.
+Only Rex + Claude Code are supported.
 
 ## Requirements
 
@@ -39,6 +39,12 @@ Start Claude Code inside a Rex pane, in a git project with no uncommitted change
 
 Run data goes to `runs/` inside the clone (override with `ORCH_RUNS`).
 
+## Limitations
+
+- Parallel sessions plus an independent review cost tokens and quota. Small tasks are not worth splitting.
+- Merging one branch at a time can still hit conflicts, or leave a design that doesn't fit together, when the parts are tightly coupled.
+- It needs this exact stack: macOS, zsh, Rex, Claude Code, `jq`, `git`, `gh`, and Go. Verification is a script, so it is repeatable; the independent review is an LLM, so it is not deterministic. Quality depends on the briefs and acceptance criteria.
+
 ## Tests
 
 ```sh
@@ -47,10 +53,10 @@ zsh tests/run.sh
 
 The full suite needs a running Rex. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Credits
-
-The workflow (principles, playbooks, independent verification) is adapted and rewritten from [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan (MIT).
-
 ## License
 
 [MIT](LICENSE)
+
+## Acknowledgements
+
+The workflow (principles, playbooks, independent verification) is adapted and rewritten from [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan (MIT).

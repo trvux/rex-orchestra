@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+- The repository is now in English: skill, playbooks and design docs.
+- `map.md` keywords are now English: `· done when:`, `--- slice N` and `## @mechanism`. The old Vietnamese keywords are not read.
+
+### Removed
+- Internal planning notes, trial reports and the throwaway TUI spike.
+
 ## [0.1.0] - 2026-12-10
 
 First public release.

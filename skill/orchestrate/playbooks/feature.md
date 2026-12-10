@@ -1,18 +1,18 @@
 # Playbook: feature
 
-Dùng cho tính năng mới và mọi việc không khớp playbook khác. Số § trỏ vào `../SKILL.md`.
+Use for new features and anything that fits no other playbook. § numbers refer to `../SKILL.md`.
 
-1. **Làm rõ yêu cầu.** Hỏi chỗ mơ hồ; viết ra tiêu chí đạt và cách chạy thử, ghi vào `$RUN/log.md` sau khi tạo run (§4), kèm nguyên văn yêu cầu của người dùng.
-   Xong khi: mỗi tiêu chí kiểm được bằng một lệnh hoặc một thao tác cụ thể.
-2. **Vẽ bản đồ.** Quyết có chia không (§3), viết `map.md`, brief, điểm (§4).
-   Xong khi: mọi tiêu chí đạt nằm trong "xong khi" của ít nhất một thẻ và trong `CHECK` của brief nếu máy kiểm được.
-3. **Xin duyệt** (§5).
-   Xong khi: người dùng đồng ý và đã chạy `orch-approve`.
-4. **Chạy worker** (§6).
-   Xong khi: mọi worker đã báo `finished`.
-5. **Verify và merge** từng worker (§7).
-   Xong khi: mọi thẻ `x`, mọi branch worker đã `MERGED` vào branch của run.
-6. **Review độc lập:** làm `ship.md` bước 1–4.
-   Xong khi: verdict là PASS.
-7. **Ship:** làm `ship.md` từ bước 5.
-   Xong khi: đã bàn giao URL của PR.
+1. **Clarify the requirements.** Ask about anything vague; write down the acceptance criteria and how to try it out, and record them in `$RUN/log.md` after creating the run (§4), along with the user's request verbatim.
+   Done when: each criterion can be checked with one command or one concrete action.
+2. **Draw the map.** Decide whether to split (§3), write `map.md`, briefs, scores (§4).
+   Done when: every acceptance criterion is in the "done when" of at least one card, and in a brief's `CHECK` if a machine can check it.
+3. **Ask for approval** (§5).
+   Done when: the user has agreed and `orch-approve` has been run.
+4. **Run workers** (§6).
+   Done when: every worker has reported `finished`.
+5. **Verify and merge** each worker (§7).
+   Done when: every card is `x` and every worker branch is `MERGED` into the run branch.
+6. **Independent review:** do `ship.md` steps 1–4.
+   Done when: the verdict is PASS.
+7. **Ship:** do `ship.md` from step 5.
+   Done when: the PR URL has been handed over.
