@@ -33,9 +33,10 @@ Tóm tắt ≤5 dòng: chia mấy worker, ai làm gì, chỗ nào rủi ro, "xem
 ## 6. Chạy
 1. **Trước khi mở worker**, bật Monitor tool chạy `bin/orch-listen $RUN` (timeout tối đa; hết hạn thì bật lại; khi bật lại sẽ thấy lại các dòng cũ — bỏ qua những W đã xử lý). Không bao giờ poll.
 2. `bin/orch-worker-start [--group "<nhóm>"] [--size N] $RUN <W> <vai-trò> C1 C2 C3 C4` cho các worker không có `<dep` chưa xong (`--group`: các worker cùng nhóm vào cùng một tab tên nhóm, mỗi nhóm một tab; không có thì tab theo slug của run; hai lệnh chạy song song cùng run an toàn: `$RUN/.lock` tuần tự hoá phần chọn pane/tạo tab/ghi `workers.tsv`). `bin/orch-map set $RUN/map.md <id> '~'`.
-   **Chia nhóm:** mỗi nhóm là một tab, mỗi việc là một pane; gợi ý chia nhóm theo lát/cột của bản đồ. Hai cách, chọn theo việc đã biết số worker của nhóm chưa:
-   - **Có `--size N`** (N = số worker của nhóm, 1–100, đặt ở worker đầu của nhóm): pane dựng thành lưới C×R đều, C = round(√(1.5N)) cột, R = ⌈N/C⌉ hàng (6 → 3×2, 60 → 10×6).
-   - **Không `--size`:** pane xen kẽ right/below, mỗi lần chia 50% pane cuối. Chỉ hợp nhóm nhỏ; 60 pane xen kẽ thì pane cuối nhỏ dần tới mức không nhìn thấy.
+   **Chia nhóm:** mỗi nhóm là một tab, mỗi việc là một pane; gợi ý chia nhóm theo lát/cột của bản đồ. Pane tự dựng thành lưới C×R đều, C = round(√(1.5N)) cột, R = ⌈N/C⌉ hàng (6 → 3×2, 60 → 10×6); N chốt khi tạo tab:
+   - **Mặc định (không cần `--size`):** N = số worker (`@W` khác nhau) trên các thẻ chưa xong của `map.md`, kể cả khi có `--group` — nên viết đủ thẻ trước khi mở worker đầu.
+   - **`--size N`** (1–100, đặt ở worker đầu của nhóm; luôn thắng map): dùng khi số worker của nhóm khác số trên map, vd chia nhiều nhóm.
+   - Không có `--size` và map cho N < 2: pane xen kẽ right/below, mỗi lần chia 50% pane cuối.
    **Mạng:** sandbox của worker mặc định không ra mạng; việc cần domain nào thì đặt `ORCH_ALLOW_DOMAINS="domain1 domain2"` trước `orch-worker-start` (design §12). `ORCH_NO_SANDBOX=1` chỉ khi project cần thứ sandbox chặn (vd socket Rex) **và** người dùng đồng ý.
 
 ## 7. Khi có dòng `W finished n subtype exit=… denials=…`

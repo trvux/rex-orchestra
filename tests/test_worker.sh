@@ -266,6 +266,43 @@ assert_soon 5 "no --size: 5 panes" nblocks_in $ORCH_SESSION $w9
 print "OWNS: -" > $run9/brief-W6.md; orch-worker-start --size 6 --group g $run9 W6 r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "late --size ignored, start ok"
 assert_eq "" "$(orch_env_get $run9 SIZE.g)" "late --size: still no SIZE"
 assert_soon 6 "late --size: 6 panes" nblocks_in $ORCH_SESSION $w9
+# no --size: N = distinct @W on unfinished cards of map.md (4 -> 2x2)
+write_map() { # run
+  cat > $1/map.md <<'EOF'
+# t
+--- lát 1
+## Cột
+- [~] a #a @W1 · xong khi: x
+- [ ] b #b @W2 <a · xong khi: x
+- [!] c #c @W3 · xong khi: hỏi @Nobody
+- [ ] d #d @W4 · xong khi: x
+- [ ] d2 #d2 @W4 · xong khi: x
+- [x] e #e @W5 · xong khi: x
+
+## @cơ chế
+- [ ] not a card @W6
+EOF
+}
+run10=$(orch-run-new $repo "orchtest mapsize"); write_map $run10
+for i in 1 2 3 4; do print "OWNS: -" > $run10/brief-W$i.md; orch-worker-start $run10 W$i r 0 0 0 0 >/dev/null 2>&1 || assert_eq 0 1 "mapsize: start W$i"; done
+w10=$(orch_env_get $run10 WINDOW)
+assert_eq 4 "$(orch_env_get $run10 SIZE.-)" "map: SIZE=4 recorded"
+assert_soon 4 "map: 4 panes" nblocks_in $ORCH_SESSION $w10
+sp=$(spread $ORCH_SESSION $w10)
+[[ -n $sp ]] && (( sp <= 1.3 )); assert_eq 0 $? "map: even 2x2, spread $sp"
+cols10() { rex window inspect -s $ORCH_SESSION $w10 --json | jq -c '[.. | objects | select(has("block_id") and has("rect")) | .rect] | [([.[][0]] | unique | length), ([.[][1]] | unique | length)]'; }
+assert_soon '[2,2]' "map: 2 columns x 2 rows" cols10
+# --group uses the same N; --size wins over the map
+run11=$(orch-run-new $repo "orchtest mapgroup"); write_map $run11
+print "OWNS: -" > $run11/brief-W1.md; orch-worker-start --group g $run11 W1 r 0 0 0 0 >/dev/null 2>&1
+assert_eq 4 "$(orch_env_get $run11 SIZE.g)" "map + --group: SIZE=4"
+print "OWNS: -" > $run11/brief-W2.md; orch-worker-start --size 6 --group h $run11 W2 r 0 0 0 0 >/dev/null 2>&1
+assert_eq 6 "$(orch_env_get $run11 SIZE.h)" "--size wins over map"
+# one worker on the map: old behaviour
+run12=$(orch-run-new $repo "orchtest mapone")
+print -r -- $'# t\n## C\n- [ ] a #a @W1 · xong khi: x' > $run12/map.md
+print "OWNS: -" > $run12/brief-W1.md; orch-worker-start $run12 W1 r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "mapone: start"
+assert_eq "" "$(orch_env_get $run12 SIZE.-)" "map with 1 worker: no SIZE"
 # worker prompt forbids co-author trailers and commands outside the project
 assert_contains "$(cat $ORCH_BIN/orch-worker-start 2>/dev/null || cat $BIN/orch-worker-start)" "Không ghi Co-Authored-By" "prompt forbids Co-Authored-By"
 # --- d5: lock tests

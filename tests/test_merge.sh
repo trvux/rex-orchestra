@@ -61,6 +61,51 @@ FAKE_PLAN= orch-worker-start $run R r 0 0 0 0 >/dev/null
 assert_eq $'SKIP\tR' "$(orch-merge $run R)" "read-only skip"
 assert_contains "$(cat $run/log.md)" "merge A" "merge logged"
 
+# interrupted while CHECK sleeps: the merge is undone, CHECK is stopped
+main=$run/wt-main
+start S "print s > S.txt && git add . && $C s" "test ! -f $tmp/slow || { touch $tmp/in-check; sleep 31.7; }"
+for sig in INT:130 TERM:143 HUP:129; do
+  touch $tmp/slow; rm -f $tmp/in-check
+  head_before=$(git -C $main rev-parse HEAD)
+  $BIN/orch-merge $run S >/dev/null 2>&1 &
+  mpid=$!
+  i=0; while [[ ! -f $tmp/in-check ]] && (( i++ < 150 )); do sleep 0.1; done
+  assert_contains "$(cat $run/merge.pending 2>/dev/null)" $'S\t'"$head_before" "${sig%:*}: merge.pending while CHECK runs"
+  t0=$SECONDS
+  kill -${sig%:*} $mpid
+  wait $mpid; assert_eq ${sig#*:} $? "${sig%:*}: exit code"
+  (( SECONDS - t0 < 15 )); assert_eq 0 $? "${sig%:*}: did not wait for CHECK"
+  assert_eq $head_before "$(git -C $main rev-parse HEAD)" "${sig%:*}: merge undone"
+  assert_eq "" "$(git -C $main status --porcelain)" "${sig%:*}: wt-main clean"
+  [[ ! -e $run/merge.pending ]]; assert_eq 0 $? "${sig%:*}: merge.pending removed"
+  assert_eq 0 "$(grep -cx S $run/merged.txt)" "${sig%:*}: S not in merged.txt"
+done
+rm -f $tmp/slow
+assert_eq $'MERGED\tS' "$(orch-merge $run S)" "merge S after interrupts"
+[[ ! -e $run/merge.pending ]]; assert_eq 0 $? "no merge.pending after success"
+
+# SIGKILL: leftover merge commit + merge.pending (+ merged.txt line) -> reset, then merge again from scratch
+start P "print p > P.txt && git add . && $C p" "test -f P.txt"
+head_before=$(git -C $main rev-parse HEAD)
+git -C $main -c user.name=t -c user.email=t@t merge -q --no-ff -m "orch: merge P" orch/$(orch_env_get $run SLUG)/P
+print P >> $run/merged.txt
+print -r -- $'P\t'"$head_before" > $run/merge.pending
+print junk > $main/junk.txt
+assert_eq $'MERGED\tP' "$(orch-merge $run P 2>/dev/null)" "leftover pending: merged again"
+assert_eq $head_before "$(git -C $main rev-parse HEAD^1)" "leftover pending: reset to the commit before"
+[[ ! -e $run/merge.pending && ! -e $main/junk.txt ]]; assert_eq 0 $? "leftover pending: cleaned"
+assert_eq 1 "$(grep -cx P $run/merged.txt)" "merged.txt has one P"
+# leftover pending of one worker does not block merging another
+start Q "print q > Q.txt && git add . && $C q" "test -f Q.txt"
+start Z "print z > Z.txt && git add . && $C z" "test -f Z.txt"
+head_before=$(git -C $main rev-parse HEAD)
+git -C $main -c user.name=t -c user.email=t@t merge -q --no-ff -m "orch: merge Q" orch/$(orch_env_get $run SLUG)/Q
+print Q >> $run/merged.txt
+print -r -- $'Q\t'"$head_before" > $run/merge.pending
+assert_eq $'MERGED\tZ' "$(orch-merge $run Z 2>/dev/null)" "other worker merges after leftover pending"
+[[ ! -e $main/Q.txt ]]; assert_eq 0 $? "unproven Q undone"
+assert_eq 0 "$(grep -cx Q $run/merged.txt)" "Q dropped from merged.txt"
+
 # gate: unverified -> REFUSED 6; verified but no new commits -> REFUSED 6
 unset ORCH_TEST_NOGATE
 start G "print g > G.txt && git add . && $C g" "test -f G.txt"
