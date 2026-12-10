@@ -37,14 +37,14 @@ func TestParseFull(t *testing.T) {
 	if m.Title != "auth-run" {
 		t.Errorf("title %q", m.Title)
 	}
-	if !reflect.DeepEqual(m.Slices, []string{"lát 1: MVP", "lát 2"}) {
+	if !reflect.DeepEqual(m.Slices, []string{"slice 1: MVP", "slice 2"}) {
 		t.Errorf("slices %q", m.Slices)
 	}
 	var names []string
 	for _, c := range m.Cols {
 		names = append(names, c.Name)
 	}
-	want := []string{"nền móng", "Đăng ký", "Đăng nhập", "Dùng app", "Đăng xuất"}
+	want := []string{"foundation", "Sign up", "Log in", "Use app", "Log out"}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("cols %q", names)
 	}
@@ -52,10 +52,10 @@ func TestParseFull(t *testing.T) {
 	if j == nil {
 		t.Fatal("no #jwt")
 	}
-	if j.Status != '!' || j.Worker != "B" || j.Dep != "users" || j.Done != "login trả token hợp lệ" || j.Slice != 0 || j.Text != "ký JWT" {
+	if j.Status != '!' || j.Worker != "B" || j.Dep != "users" || j.Done != "login returns a valid token" || j.Slice != 0 || j.Text != "sign JWT" {
 		t.Errorf("jwt %+v", j)
 	}
-	if !reflect.DeepEqual(j.Notes, []string{"B chọn JWT thay vì session, vì không cần lưu state ở server"}) {
+	if !reflect.DeepEqual(j.Notes, []string{"B chose JWT over sessions: no state to store on the server"}) {
 		t.Errorf("notes %q", j.Notes)
 	}
 	if r := find(m, "refresh token"); r == nil || r.Slice != 1 {
@@ -99,7 +99,7 @@ func TestSetStatus(t *testing.T) {
 	for i := range a {
 		if a[i] != b[i] {
 			diff++
-			if !strings.HasPrefix(a[i], "- [!] ký JWT") || b[i] != strings.Replace(a[i], "- [!]", "- [x]", 1) {
+			if !strings.HasPrefix(a[i], "- [!] sign JWT") || b[i] != strings.Replace(a[i], "- [!]", "- [x]", 1) {
 				t.Errorf("bad change %q -> %q", a[i], b[i])
 			}
 		}
@@ -123,14 +123,14 @@ func TestSetStatusBad(t *testing.T) {
 }
 
 func TestAddNote(t *testing.T) {
-	out, err := AddNote(load(t), "jwt", "merge conflict ở routes.ts")
+	out, err := AddNote(load(t), "jwt", "merge conflict in routes.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(out), "\n")
 	for i, l := range lines {
-		if strings.HasPrefix(l, "- [!] ký JWT") {
-			if lines[i+2] != "  ! merge conflict ở routes.ts" {
+		if strings.HasPrefix(l, "- [!] sign JWT") {
+			if lines[i+2] != "  ! merge conflict in routes.ts" {
 				t.Errorf("note at wrong place: %q", lines[i+1:i+3])
 			}
 			return
@@ -147,11 +147,11 @@ func TestAddNoteUnknown(t *testing.T) {
 
 // review #1 findings
 func TestMechIsOpaque(t *testing.T) {
-	m, _ := Parse(strings.NewReader("# t\n## A\n- [ ] a #a\n## @cơ chế\n# not title\n## not a column\n- [ ] #b not a card\n"))
+	m, _ := Parse(strings.NewReader("# t\n## A\n- [ ] a #a\n## @mechanism\n# not title\n## not a column\n- [ ] #b not a card\n"))
 	if m.Title != "t" || len(m.Cols) != 1 || len(m.Mech) != 3 {
 		t.Errorf("title %q cols %d mech %q", m.Title, len(m.Cols), m.Mech)
 	}
-	if _, err := SetStatus([]byte("## @cơ chế\n- [ ] #b x\n"), "b", 'x'); !errors.Is(err, ErrNoCard) {
+	if _, err := SetStatus([]byte("## @mechanism\n- [ ] #b x\n"), "b", 'x'); !errors.Is(err, ErrNoCard) {
 		t.Errorf("card in mech editable: %v", err)
 	}
 }

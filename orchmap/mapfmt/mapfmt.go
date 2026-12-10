@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Card is one story card: "- [s] text #id @W <dep · xong khi: done".
+// Card is one story card: "- [s] text #id @W <dep · done when: done".
 type Card struct {
 	Status rune // ' ' todo, '~' working, 'x' done, '!' needs user
 	ID     string
@@ -36,8 +36,8 @@ type Map struct {
 	Mech   []string
 }
 
-const Foundation = "nền móng"
-const doneSep = " · xong khi:"
+const Foundation = "foundation"
+const doneSep = " · done when:"
 
 var (
 	ErrNoCard    = errors.New("no card with that #id")
@@ -50,7 +50,7 @@ var (
 
 // Parse reads a map.md. Unknown lines are ignored; it never fails on content.
 func Parse(r io.Reader) (*Map, error) {
-	m := &Map{Slices: []string{"lát 1"}}
+	m := &Map{Slices: []string{"slice 1"}}
 	cols := map[string]*Column{}
 	var cur *Column
 	var last *Card

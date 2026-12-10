@@ -21,9 +21,9 @@ undo_merge() {
 }
 if [[ -f $pending ]]; then
   IFS=$'\t' read -r pw pc < $pending
-  [[ -n $pw && -n $pc ]] && undo_merge $pw $pc || orch_die "orch-merge: cannot undo the interrupted merge in $pending, cần người dùng"
+  [[ -n $pw && -n $pc ]] && undo_merge $pw $pc || orch_die "orch-merge: cannot undo the interrupted merge in $pending, needs the user"
   print -u2 -r -- "orch-merge: undid the interrupted merge of $pw"
-  orch_log $run "merge $pw: lần trước bị ngắt giữa chừng, đã gỡ merge"
+  orch_log $run "merge $pw: previous attempt was interrupted midway, merge undone"
 fi
 wt=$(orch_worker_field $run $W 10)
 [[ -n $wt ]] || orch_die "orch-merge: $W not in workers.tsv"
@@ -39,10 +39,10 @@ fi
 if [[ $ORCH_TEST_NOGATE != 1 ]]; then
   # gate: orch-verify must have passed W, and W must have commits the run branch lacks
   if ! grep -qx -- $W $run/verified.txt 2>/dev/null; then
-    print -r -- "REFUSED"$'\t'"$W"$'\t'"chưa verify đạt"; exit 6
+    print -r -- "REFUSED"$'\t'"$W"$'\t'"not verified yet"; exit 6
   fi
   if (( $(git -C $main rev-list --count HEAD..orch/$slug/$W 2>/dev/null) == 0 )); then
-    print -r -- "REFUSED"$'\t'"$W"$'\t'"không có commit mới"; exit 6
+    print -r -- "REFUSED"$'\t'"$W"$'\t'"no new commit"; exit 6
   fi
 fi
 [[ -z $(git -C $main status --porcelain --untracked-files=no) ]] || orch_die "orch-merge: wt-main has uncommitted changes"
@@ -53,8 +53,8 @@ interrupted() { # signal number
   trap '' INT TERM HUP
   # timeout forwards TERM to the whole CHECK process group; wait so nothing writes after the reset
   [[ -n $cpid ]] && { kill -TERM $cpid 2>/dev/null; wait $cpid 2>/dev/null; }
-  if undo_merge $W $before; then orch_log $run "merge $W: bị ngắt, đã gỡ merge"
-  else orch_log $run "merge $W: bị ngắt, chưa gỡ được merge (lần chạy sau sẽ thử lại)"; fi
+  if undo_merge $W $before; then orch_log $run "merge $W: interrupted, merge undone"
+  else orch_log $run "merge $W: interrupted, could not undo the merge (the next run will retry)"; fi
   exit $(( 128 + $1 ))
 }
 trap 'interrupted 1' HUP
@@ -67,14 +67,14 @@ if ! git -C $main merge -q --no-ff -m "orch: merge $W" orch/$slug/$W >/dev/null 
     git -C $main merge --abort 2>/dev/null || git -C $main reset -q --hard $before
     rm -f $pending
     print -r -- "CONFLICT"$'\t'"$W"$'\t'"${(j: :)files}"
-    orch_log $run "merge $W: CONFLICT ở ${(j: :)files}, cần người dùng"
+    orch_log $run "merge $W: CONFLICT in ${(j: :)files}, needs the user"
     exit 2
   fi
   why=$(git -C $main merge --no-ff --no-commit orch/$slug/$W 2>&1 | grep -m1 -iE 'error|fatal|would be' )
   git -C $main merge --abort 2>/dev/null; git -C $main reset -q --hard $before
   rm -f $pending
   print -r -- "FAILED"$'\t'"$W"$'\t'"${why:-merge failed}"
-  orch_log $run "merge $W: không merge được (${why:-?}), cần người dùng"
+  orch_log $run "merge $W: could not merge (${why:-?}), needs the user"
   exit 5
 fi
 
@@ -95,11 +95,11 @@ if (( $#broke )); then
   git -C $main reset -q --hard $before
   rm -f $pending
   print -r -- "BROKE"$'\t'"$W"$'\t'"${(j: :)broke}"
-  orch_log $run "merge $W: làm hỏng CHECK của ${(j: :)broke}, đã gỡ merge"
+  orch_log $run "merge $W: broke the CHECK of ${(j: :)broke}, merge undone"
   exit 4
 fi
 trap '' INT TERM HUP   # CHECK passed: finish the bookkeeping
 grep -qx -- $W $run/merged.txt || print -r -- $W >> $run/merged.txt
 rm -f $pending
 print -r -- "MERGED"$'\t'"$W"
-orch_log $run "merge $W: xong, CHECK của mọi worker đã merge vẫn đạt"
+orch_log $run "merge $W: done, the CHECK of every merged worker still passes"

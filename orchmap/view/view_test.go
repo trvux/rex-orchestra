@@ -34,7 +34,7 @@ func checkWidth(t *testing.T, out string, w int) {
 func TestUSM(t *testing.T) {
 	for _, w := range []int{60, 90, 140} {
 		out := Render(full(t), "usm", w, "jwt")
-		for _, want := range []string{"ĐĂNG NHẬP", "CẦN MÀY", "ký JWT"} {
+		for _, want := range []string{"LOG IN", "NEEDS YOU", "sign JWT"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("w=%d missing %q", w, want)
 			}
@@ -45,7 +45,7 @@ func TestUSM(t *testing.T) {
 
 func TestMech(t *testing.T) {
 	out := Render(full(t), "mech", 90, "")
-	if !strings.Contains(out, "SƠ ĐỒ CƠ CHẾ") || !strings.Contains(out, "Middleware JWT") {
+	if !strings.Contains(out, "MECHANISM DIAGRAM") || !strings.Contains(out, "Middleware JWT") {
 		t.Error(out)
 	}
 	checkWidth(t, out, 90)
@@ -53,14 +53,14 @@ func TestMech(t *testing.T) {
 
 func TestEmpty(t *testing.T) {
 	for _, mode := range []string{"usm", "mech"} {
-		if out := Render(nil, mode, 80, ""); !strings.Contains(out, "Chưa có việc nào đang chạy.") {
+		if out := Render(nil, mode, 80, ""); !strings.Contains(out, "No jobs running.") {
 			t.Errorf("%s: %q", mode, out)
 		}
 	}
 }
 
 func TestEmptyCellsAlign(t *testing.T) {
-	// "Đăng xuất" has 1 card in slice 1, others have more: every grid row must have equal width.
+	// "Log out" has 1 card in slice 1, others have more: every grid row must have equal width.
 	out := Render(full(t), "usm", 100, "")
 	ws := map[int]int{}
 	for _, l := range strings.Split(out, "\n") {

@@ -10,7 +10,7 @@ import (
 	"orchmap/mapfmt"
 )
 
-const Empty = "Chưa có việc nào đang chạy."
+const Empty = "No jobs running."
 
 var (
 	cGreen  = lipgloss.Color("#7ee787")
@@ -97,7 +97,7 @@ func Render(m *mapfmt.Map, mode string, width int, sel string) string {
 		for i, l := range m.Mech {
 			lines[i] = pad(trunc(l, inner), inner)
 		}
-		parts = []string{sBox.Render(sHead.Render(pad("SƠ ĐỒ CƠ CHẾ", inner)) + "\n\n" + strings.Join(lines, "\n"))}
+		parts = []string{sBox.Render(sHead.Render(pad("MECHANISM DIAGRAM", inner)) + "\n\n" + strings.Join(lines, "\n"))}
 	} else {
 		parts = usm(m, W, sel)
 	}
@@ -144,21 +144,21 @@ func usm(m *mapfmt.Map, W int, sel string) []string {
 			meta = append(meta, "worker "+c.Worker)
 		}
 		if c.Dep != "" {
-			meta = append(meta, "chờ "+c.Dep)
+			meta = append(meta, "waiting on "+c.Dep)
 		}
 		if c.Slice < len(m.Slices) {
 			meta = append(meta, m.Slices[c.Slice])
 		}
 		lines = append(lines, sDim.Render(strings.Join(meta, " · ")))
 		if c.Done != "" {
-			lines = append(lines, "xong khi: "+c.Done)
+			lines = append(lines, "done when: "+c.Done)
 		}
 		parts = append(parts, sBox.Width(W-2).Render(strings.Join(lines, "\n")))
 	}
 	if len(alerts) > 0 {
-		parts = append(parts, sAlert.Width(W-2).Render(sAmberB.Render("CẦN MÀY")+"\n"+strings.Join(alerts, "\n")))
+		parts = append(parts, sAlert.Width(W-2).Render(sAmberB.Render("NEEDS YOU")+"\n"+strings.Join(alerts, "\n")))
 	}
-	parts = append(parts, sDim.Render(trunc("←→↑↓ chọn thẻ · q thoát", W)))
+	parts = append(parts, sDim.Render(trunc("←→↑↓ select card · q quit", W)))
 	return parts
 }
 

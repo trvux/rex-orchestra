@@ -74,22 +74,22 @@ assert_contains "$sid" "fake-" "sid recorded"
 
 blk=$(orch_worker_field $run A 2); win=$(orch_env_get $run WINDOW)
 assert_eq 1 "$(rex block ls -s $ORCH_SESSION --json | jq --arg b $blk --arg w $win '[.blocks[] | select(.block_id==$b and .window_id==$w)] | length')" "worker pane is in the run tab"
-orch-worker-resume $run A -- "sửa lỗi: check FAIL" >/dev/null; assert_eq 0 $? "resume 1"
+orch-worker-resume $run A -- "fix this: check FAIL" >/dev/null; assert_eq 0 $? "resume 1"
 wait_for $run/events.tsv $'A\tfinished\t2' 15; assert_eq 0 $? "run 2 finished"
 assert_contains "$(tail -1 $FAKE_ARGS_LOG)" $'--resume\t'"$sid" "resume passes sid"
-assert_contains "$(tail -1 $FAKE_ARGS_LOG)" "sửa lỗi: check FAIL" "resume passes message"
+assert_contains "$(tail -1 $FAKE_ARGS_LOG)" "fix this: check FAIL" "resume passes message"
 
-orch-worker-resume $run A --allow Write --allow 'Bash(npm test:*)' -- "đã cho quyền" >/dev/null; assert_eq 0 $? "allow resume"
+orch-worker-resume $run A --allow Write --allow 'Bash(npm test:*)' -- "permission granted" >/dev/null; assert_eq 0 $? "allow resume"
 wait_for $run/events.tsv $'A\tfinished\t3' 15
 assert_contains "$(tail -1 $FAKE_ARGS_LOG)" $'--allowedTools\tWrite\tBash(npm test:*)' "allowedTools passed"
 
-orch-worker-resume $run A -- "lần 2" >/dev/null; assert_eq 0 $? "resume 2 (grant did not count)"
+orch-worker-resume $run A -- "attempt 2" >/dev/null; assert_eq 0 $? "resume 2 (grant did not count)"
 wait_for $run/events.tsv $'A\tfinished\t4' 15
-out=$(orch-worker-resume $run A -- "lần 3"); code=$?
+out=$(orch-worker-resume $run A -- "attempt 3"); code=$?
 assert_eq 3 $code "third fix resume -> 3"
 assert_eq $'LIMIT\tA' "$out" "LIMIT printed"
 assert_eq 4 "$(grep -c $'^A\tstarted' $run/events.tsv)" "no run started after LIMIT"
-out=$(orch-worker-resume $run A --allow Read -- "quyền vẫn được"); assert_eq 0 $? "grant after limit still ok"
+out=$(orch-worker-resume $run A --allow Read -- "grant still works"); assert_eq 0 $? "grant after limit still ok"
 wait_for $run/events.tsv $'A\tfinished\t5' 15
 assert_eq $blk "$(orch_worker_field $run A 2)" "resume keeps the same pane"
 
@@ -100,7 +100,7 @@ print x > $wtA/a && git -C $wtA add a && git -C $wtA -c user.name=w -c user.emai
 orch-verify $run A > $tmp/verify1 2>&1; assert_eq 0 $? "A passes verify: $(grep FAIL $tmp/verify1)"
 assert_eq A "$(cat $run/verified.txt)" "passing verify lists A"
 print -r -- $'B\nA\nC' > $run/verified.txt
-orch-worker-resume $run A --allow Read -- "xoá verified" >/dev/null; assert_eq 0 $? "resume with verified.txt"
+orch-worker-resume $run A --allow Read -- "drop verified" >/dev/null; assert_eq 0 $? "resume with verified.txt"
 assert_eq $'B\nC' "$(cat $run/verified.txt)" "resume drops A from verified.txt, keeps others"
 wait_for $run/events.tsv $'A\tfinished\t6' 15; assert_eq 0 $? "run 6 finished"
 orch-verify $run A > $tmp/verify2 2>&1; assert_eq 0 $? "A passes verify again: $(grep FAIL $tmp/verify2)"

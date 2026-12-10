@@ -20,11 +20,11 @@ res=""
 [[ -n $n ]] && res=$(jq -c 'select(.type=="result")' $run/$W.$n.jsonl 2>/dev/null | tail -1)
 mrow=$(awk -F'\t' -v w=$W '$1==w{r=$0} END{print r}' $run/metrics.tsv)
 subtype=$(print -r -- $mrow | cut -f5) code=$(print -r -- $mrow | cut -f6)
-if [[ ${lastev%% *} == started ]]; then out exit FAIL "lần ${lastev##* } đang chạy hoặc chết giữa chừng"; res=""
-elif [[ -z $n ]]; then out exit FAIL "chưa chạy xong lần nào"
+if [[ ${lastev%% *} == started ]]; then out exit FAIL "run ${lastev##* } is still running or died midway"; res=""
+elif [[ -z $n ]]; then out exit FAIL "no run has finished yet"
 elif [[ $subtype == success && $code == 0 ]]; then out exit ok "success"
 else out exit FAIL "$subtype exit=$code"; fi
-if [[ -z $res ]]; then out denials FAIL "không có dòng result"
+if [[ -z $res ]]; then out denials FAIL "no result line"
 else
   nd=$(print -r -- $res | jq '.permission_denials | length')
   if (( nd == 0 )); then out denials ok 0
@@ -33,15 +33,15 @@ fi
 
 # 3 status: the worker's own claim must at least say done
 st=$(grep -m1 '^STATUS:' $run/result-$W.md 2>/dev/null | sed 's/^STATUS:[[:space:]]*//')
-[[ $st == done* ]] && out status ok done || out status FAIL "${st:-không có dòng STATUS}"
+[[ $st == done* ]] && out status ok done || out status FAIL "${st:-no STATUS line}"
 
 # 4 commit / 5 scope / 6 protected: only for workers with their own worktree
 if [[ $wt == '-' ]]; then
   pre=$(cat $run/$W.pre 2>/dev/null)
   if [[ -n $pre && $pre != $(orch_project_state $project) ]]; then
-    out commit FAIL "worker chỉ đọc mà project đã đổi (git status/diff khác lúc mở worker)"
+    out commit FAIL "read-only worker but the project changed (git status/diff differs from when the worker started)"
   else
-    out commit skip "không có worktree (chỉ đọc)"
+    out commit skip "no worktree (read-only)"
   fi
   out scope skip -; out protected skip -; out trailer skip -
 else
@@ -50,7 +50,7 @@ else
   ncommits=$(git -C $project rev-list --count $mb..$wbranch)
   dirty=$(git -C $wt status --porcelain)
   if [[ -n $dirty ]]; then out commit FAIL "dirty: ${${(f)dirty}[1]}"
-  elif (( ncommits == 0 )); then out commit FAIL "không có commit mới trên $wbranch"
+  elif (( ncommits == 0 )); then out commit FAIL "no new commit on $wbranch"
   else out commit ok "$ncommits commit"; fi
 
   # --no-renames: a rename shows both paths (moving a PROTECTED file out is caught)
@@ -67,7 +67,7 @@ else
     return 1
   }
   if (( ! $#owns )) || [[ $owns == '-' ]]; then
-    (( $#changed )) && out scope FAIL "brief thiếu OWNS mà đổi ${changed[1]}" || out scope ok "không đổi file"
+    (( $#changed )) && out scope FAIL "brief has no OWNS but ${changed[1]} changed" || out scope ok "no files changed"
   else
     bad=(); for p in $changed; do matches $p $owns || bad+=($p); done
     (( $#bad )) && out scope FAIL "${(j: :)bad}" || out scope ok "${#changed} file trong OWNS"
@@ -76,24 +76,24 @@ else
     bad=(); for p in $changed; do matches $p $prot && bad+=($p); done
     (( $#bad )) && out protected FAIL "${(j: :)bad}" || out protected ok "$prot"
   else
-    out protected ok "brief không có PROTECTED"
+    out protected ok "brief has no PROTECTED"
   fi
   # trailer: no Co-authored-by line in any new commit message
   if git -C $project log --format=%B $mb..$wbranch | grep -qi "^co-authored-by:"; then
-    out trailer FAIL "có dòng Co-authored-by trong commit mới"
+    out trailer FAIL "Co-authored-by line in a new commit"
   else out trailer ok "-"; fi
 fi
 
 # 7 check: run the brief's CHECK ourselves, in the worker's cwd
 check=$(orch_brief_field $brief CHECK)
-if [[ -z $check ]]; then out check FAIL "brief thiếu CHECK"
+if [[ -z $check ]]; then out check FAIL "brief has no CHECK"
 else
   log=$run/$W.check.log
   (cd $cwd && timeout 300 zsh -c "$check") > $log 2>&1
   c=$?
   (( c == 0 )) && out check ok "$check" || out check FAIL "exit=$c ($check), xem ${log:t}"
 fi
-orch_log $run "verify $W: $([[ $fails == 0 ]] && print đạt || print "$fails lỗi")"
+orch_log $run "verify $W: $([[ $fails == 0 ]] && print passed || print "$fails failed")"
 # verified.txt: W listed iff the last verify passed (orch-merge reads it)
 vf=$run/verified.txt; touch $vf
 nl=$'\n'; others=$(grep -vxF -- $W $vf)

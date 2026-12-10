@@ -98,7 +98,7 @@ pass() {
       need=1
       (( do )) || continue
       rex window move -s $old $window --to $cur >/dev/null 2>&1 || { print -u2 -r -- "orch-sync-tab: rex window move $window $old -> $cur failed"; return 2; }
-      orch_log $run "tab $window đi theo orchestrator: $old → $cur"
+      orch_log $run "tab $window followed the orchestrator: $old → $cur"
     done
   fi
   if [[ $(orch_env_get $run SESSION) != $cur ]]; then

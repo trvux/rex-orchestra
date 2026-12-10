@@ -23,8 +23,8 @@ func TestLoadDirOrFile(t *testing.T) {
 }
 
 const navMap = `# nav
---- lát 1
-## nền móng
+--- slice 1
+## foundation
 - [x] f1 #f1
 - [x] f2 #f2
 ## L1
@@ -34,7 +34,7 @@ const navMap = `# nav
 - [ ] b1 #b1
 ## L3
 - [ ] c1 #c1
---- lát 2
+--- slice 2
 ## L1
 - [ ] a3 #a3
 ## L2
@@ -162,7 +162,7 @@ func TestNavNilAndReload(t *testing.T) {
 	if u.sel() != "a3" {
 		t.Fatal(u.sel())
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(u.follow), "map.md"), []byte("# x\n--- lát 1\n## L1\n- [ ] z #z\n"), 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(u.follow), "map.md"), []byte("# x\n--- slice 1\n## L1\n- [ ] z #z\n"), 0o644)
 	u.reload()
 	if u.sel() != "z" {
 		t.Fatalf("after shrink: %q", u.sel())
@@ -172,7 +172,7 @@ func TestNavNilAndReload(t *testing.T) {
 		t.Fatal(u.sel())
 	}
 	// map with only foundation
-	os.WriteFile(filepath.Join(filepath.Dir(u.follow), "map.md"), []byte("# x\n--- lát 1\n## nền móng\n- [ ] f #f\n"), 0o644)
+	os.WriteFile(filepath.Join(filepath.Dir(u.follow), "map.md"), []byte("# x\n--- slice 1\n## foundation\n- [ ] f #f\n"), 0o644)
 	u.reload()
 	press(u, "down", "left", "right")
 	if u.sel() != "f" {

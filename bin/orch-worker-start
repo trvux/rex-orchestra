@@ -100,8 +100,8 @@ fi
 
 print -r -- "$W"$'\t-\t'"$role"$'\t'"$model"$'\t'"$effort"$'\t'"$perm"$'\t'"$turns"$'\t'"$budget"$'\t'"$cwd"$'\t'"$wt"$'\t'"$4" >> $run/workers.tsv
 
-prompt="Mày là worker $W ($role). Đọc $run/brief-$W.md và làm đúng theo đó. Chỉ sửa file trong $cwd, commit trên branch hiện tại. Không ghi Co-Authored-By (hay bất kỳ trailer đồng tác giả nào) vào commit. Không chạy lệnh ngoài phạm vi project. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
-[[ -n $review ]] && prompt="Mày là reviewer độc lập $W. Đọc $run/brief-$W.md và làm đúng theo đó. Không sửa code, không commit, không push. Không chạy lệnh ngoài phạm vi project. Tin nhắn cuối cùng phải đúng khuôn kết quả trong brief."
+prompt="You are worker $W ($role). Read $run/brief-$W.md and follow it exactly. Only edit files in $cwd, and commit on the current branch. Do not add Co-Authored-By (or any co-author trailer) to commits. Do not run commands outside the scope of the project. Your final message must follow the result format in the brief exactly."
+[[ -n $review ]] && prompt="You are independent reviewer $W. Read $run/brief-$W.md and follow it exactly. Do not edit code, do not commit, do not push. Do not run commands outside the scope of the project. Your final message must follow the result format in the brief exactly."
 # env the pane needs (tests point ORCH_CLAUDE at a fake); the Rex server does not inherit our env
 envs=()
 for v in ORCH_CLAUDE ORCH_RUNS ORCH_NO_SANDBOX ORCH_ALLOW_DOMAINS FAKE_PLAN FAKE_ARGS_LOG; do [[ -n ${(P)v} ]] && envs+=("$v=${(P)v}"); done
@@ -129,7 +129,7 @@ map_size() {
     t ~ /^## @/ { mech=1; next }
     t ~ /^## / { skip=0; col=1; next }
     col && !skip && t ~ /^- \[[ ~!]\] / {
-      sub(/ · xong khi:.*/,"",t); k=split(substr(t,7),f,/[ \t]+/)
+      sub(/ · done when:.*/,"",t); k=split(substr(t,7),f,/[ \t]+/)
       for (i=1; i<=k; i++) if (f[i] ~ /^@[A-Z][A-Za-z0-9_-]*$/) { if (!seen[f[i]]++) n++; break }
     }
     END { print n+0 }' $run/map.md
@@ -206,7 +206,7 @@ if (( newtab )); then
     grep -q "^GROUPNAME.${gkey#WINDOW.}=" $run/run.env && sed "s|^GROUPNAME.${gkey#WINDOW.}=.*|GROUPNAME.${gkey#WINDOW.}=$label|" $run/run.env > $run/run.env.tmp && mv $run/run.env.tmp $run/run.env \
       || print -r -- "GROUPNAME.${gkey#WINDOW.}=$label" >> $run/run.env
   fi
-  orch_log $run "mở tab $label ($nwin)"
+  orch_log $run "opened tab $label ($nwin)"
   # grid state of a fresh tab (a dead tab's old state is dropped)
   env_set GRIDN.$gs 0; env_set COLS.$gs ""
   if [[ -z $size ]]; then   # --size always wins; else infer from the map
@@ -221,5 +221,5 @@ elif [[ -n $gridsize ]]; then
 fi
 awk -F'\t' -v OFS='\t' -v w=$W -v b=$block '$1==w{$2=b} {print}' $run/workers.tsv > $run/workers.tsv.tmp \
   && mv $run/workers.tsv.tmp $run/workers.tsv
-orch_log $run "mở worker $W ($role): điểm $1/$2/$3/$4 → $model $effort $perm, tối đa $turns lượt \$$budget, cwd ${cwd:t} (claude -p --permission-mode $perm --permission-prompts none)"
+orch_log $run "started worker $W ($role): score $1/$2/$3/$4 → $model $effort $perm, max $turns turns \$$budget, cwd ${cwd:t} (claude -p --permission-mode $perm --permission-prompts none)"
 print -r -- $block
