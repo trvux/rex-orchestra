@@ -1,17 +1,17 @@
-# Nguyên lý
+# Principles
 
-Áp dụng cho Orchestrator và mọi worker. Orchestrator đưa nguyên lý liên quan vào brief, vì worker không tự thấy file này.
+These apply to the Orchestrator and every worker. The Orchestrator puts the relevant ones into the brief, because workers don't see this file.
 
-1. **Chứng minh là nó chạy (prove it works).** Chỉ coi là xong khi có lệnh đã chạy thật và kết quả của nó: `CHECK` exit 0, `orch-verify` đạt, chạy thử đúng như người dùng sẽ dùng. Lời "đã xong" của worker không tính.
-2. **Sửa tận gốc (fix root causes).** Gặp lỗi thì tìm ra vì sao nó xảy ra, nói được bằng một câu, rồi sửa ở đó. Không thêm retry, bắt rồi nuốt exception, hay đặc cách input để test xanh.
-3. **Chia thành đơn vị kiểm được, làm theo thứ tự (sequence verifiable units).** Mỗi thẻ có "xong khi" kiểm được bằng máy. Verify và merge xong cái trước mới mở cái phụ thuộc vào nó.
-4. **Test hành vi, không test cách cài đặt (test behavior).** Test gọi vào giao diện công khai và so kết quả nhìn thấy được. Đổi ruột mà giữ hành vi thì test vẫn phải xanh.
-5. **Giữ kỷ luật ở ranh giới (boundary discipline).** Kiểm dữ liệu tại chỗ nó đi vào (input người dùng, file, mạng, tiến trình khác), bên trong thì tin. Worker chỉ sửa trong `OWNS`; interface giữa hai worker ghi vào cả hai brief trước khi mở.
-6. **Chạy lại không hỏng (idempotent).** Script và bước nào cũng có thể bị ngắt rồi chạy lại: kiểm trạng thái trước khi làm, đã làm rồi thì bỏ qua, ghi file theo kiểu nguyên tử.
-7. **Bớt trước khi thêm (subtract before you add).** Trước khi viết mới, tìm xem xoá hoặc dùng lại cái có sẵn có giải quyết được không. Không thêm dependency, tuỳ chọn, lớp trừu tượng mà việc này chưa cần.
-8. **Giữ ngữ cảnh gọn (guard the context window).** Chỉ đọc phần cần. Log và output dài để trong file, chỉ đưa kết luận và đường dẫn vào chat. Việc làm phình ngữ cảnh thì giao worker.
-9. **Việc đảo ngược được thì đừng đứng chờ người (never block on the human).** Tự chọn, ghi quyết định lại, làm tiếp phần không phụ thuộc. Dừng hỏi ở chỗ khó đảo ngược hoặc ra bên ngoài (merge, tag, deploy, tiền, bảo mật) và ở những cổng duyệt mà skill quy định.
-10. **Biến bài học thành cấu trúc (encode lessons in structure).** Lỗi lặp lại thì chặn bằng test, check trong script, hoặc dòng trong template brief. Lời nhắc trong chat sẽ mất.
+1. **Prove it works.** Something is done only when a command has really been run and you have its result: `CHECK` exits 0, `orch-verify` passes, a trial run exactly the way the user will use it. A worker saying "done" doesn't count.
+2. **Fix root causes.** When something fails, find out why, be able to say it in one sentence, and fix it there. Don't add retries, catch and swallow exceptions, or special-case inputs to turn a test green.
+3. **Sequence verifiable units.** Every card has a "done when" a machine can check. Verify and merge one before starting what depends on it.
+4. **Test behavior, not implementation.** Tests call the public interface and compare observable results. Changing the internals while keeping the behavior must leave tests green.
+5. **Boundary discipline.** Validate data where it enters (user input, files, network, other processes); trust it inside. A worker edits only within `OWNS`; an interface between two workers is written into both briefs before they start.
+6. **Idempotent: re-running breaks nothing.** Any script or step can be interrupted and run again: check state before acting, skip what is already done, write files atomically.
+7. **Subtract before you add.** Before writing something new, check whether deleting or reusing something existing solves it. Don't add dependencies, options, or abstraction layers this task doesn't need yet.
+8. **Guard the context window.** Read only what you need. Keep logs and long output in files; bring only conclusions and paths into the chat. Hand context-bloating work to a worker.
+9. **Never block on the human for reversible work.** Choose, record the decision, carry on with what doesn't depend on it. Stop and ask where it is hard to reverse or reaches outside (merge, tag, deploy, money, security) and at the approval gates the skill defines.
+10. **Encode lessons in structure.** Block a recurring mistake with a test, a check in a script, or a line in the brief template. A reminder in chat gets lost.
 
 ---
-Ý tưởng lấy từ pstack của Lauren Tan (giấy phép MIT), https://github.com/cursor/plugins/tree/main/pstack — nội dung ở đây được viết lại.
+Ideas taken from pstack by Lauren Tan (MIT license), https://github.com/cursor/plugins/tree/main/pstack — rewritten here.
