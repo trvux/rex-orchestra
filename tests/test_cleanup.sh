@@ -80,7 +80,7 @@ wGone=$(orch_env_get $rGone WINDOW); wRen=$(orch_env_get $rRen WINDOW); wOk=$(or
 wait_for $rGone/events.tsv $'A\tfinished' 15; wait_for $rRen/events.tsv $'A\tfinished' 15; wait_for $rOk/events.tsv $'A\tfinished' 15
 sNow=$(orch_env_get $rOk SESSION)
 rex window close -s $sNow $wGone >/dev/null 2>&1                    # the user already closed this tab
-rex window rename -s $sNow $wRen "việc của tôi" >/dev/null 2>&1      # the user renamed this one
+rex window rename -s $sNow $wRen "my own work" >/dev/null 2>&1      # the user renamed this one
 nwBefore=$(rex window ls -s $sNow --json | jq '.windows | length')
 find $rGone $rRen $rOk -exec touch -h -t $ago {} + 2>/dev/null
 rm -f $ORCH_RUNS/CURRENT.*
@@ -89,16 +89,16 @@ err=$(orch-cleanup 2>&1 >/dev/null)
 assert_contains "$err" "not closing $wGone" "closed tab: one warning"
 assert_contains "$err" "not found" "closed tab: says not found"
 assert_contains "$err" "not closing $wRen" "renamed tab: one warning"
-assert_contains "$err" "việc của tôi" "renamed tab: names the label"
+assert_contains "$err" "my own work" "renamed tab: names the label"
 assert_not_contains "$err" "not closing $wOk" "matching tab: closed silently"
-assert_eq "việc của tôi" "$(rex window ls -s $sNow --json | jq -r --arg w $wRen '.windows[] | select(.window_id==$w) | .label')" "renamed tab NOT closed"
+assert_eq "my own work" "$(rex window ls -s $sNow --json | jq -r --arg w $wRen '.windows[] | select(.window_id==$w) | .label')" "renamed tab NOT closed"
 assert_eq "" "$(rex window ls -s $sNow --json | jq -r --arg w $wOk '.windows[]? | select(.window_id==$w) | .label')" "matching tab closed"
 assert_eq $((nwBefore-1)) "$(rex window ls -s $sNow --json | jq '.windows | length')" "exactly one tab closed"
 # group tabs: label is the group name recorded at creation
 rGrp=$(orch-run-new $repo "orchtest grp"); print "OWNS: -" > $rGrp/brief-A.md
-orch-worker-start --group "việc X" $rGrp A r 0 0 0 0 >/dev/null 2>&1
-assert_eq "việc X" "$(orch_env_get $rGrp GROUPNAME.viec-x)" "group label recorded"
-wG=$(orch_env_get $rGrp WINDOW.viec-x)
+orch-worker-start --group "task X" $rGrp A r 0 0 0 0 >/dev/null 2>&1
+assert_eq "task X" "$(orch_env_get $rGrp GROUPNAME.task-x)" "group label recorded"
+wG=$(orch_env_get $rGrp WINDOW.task-x)
 wait_for $rGrp/events.tsv $'A\tfinished' 15
 find $rGrp -exec touch -h -t $ago {} + 2>/dev/null; rm -f $ORCH_RUNS/CURRENT.*
 orch-cleanup >/dev/null 2>&1

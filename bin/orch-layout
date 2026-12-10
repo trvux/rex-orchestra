@@ -19,4 +19,4 @@ usm=$(rex run $sflag -b $orch --split=right --ratio 55 --focus=false --json --la
   -- $bin view --mode usm --follow $cur | jq -r '.block_ids[0]') || orch_die "orch-layout: rex run failed"
 rex run $sflag -b $usm --split=below --ratio 40 --focus=false --json --label map-mech \
   -- $bin view --mode mech --follow $cur >/dev/null || orch_die "orch-layout: rex run failed"
-print -r -- "map-usm và map-mech đã dựng cạnh $orch"
+print -r -- "map-usm and map-mech set up next to $orch"

@@ -206,16 +206,16 @@ orch-worker-start $run6 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "stale lock 
 run7=$(orch-run-new $repo "orchtest groups"); slug7=$(orch_env_get $run7 SLUG)
 for w in A B C D; do print "OWNS: -" > $run7/brief-$w.md; done
 nw=$(nwin); ns=$(nsess_own)
-orch-worker-start --group "việc A" $run7 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A1"
-orch-worker-start --group "việc B" $run7 B r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group B1"
-orch-worker-start --group "việc A" $run7 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A2"
+orch-worker-start --group "task A" $run7 A r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A1"
+orch-worker-start --group "task B" $run7 B r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group B1"
+orch-worker-start --group "task A" $run7 C r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "group A2"
 orch-worker-start $run7 D r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "default group"
-wa=$(orch_env_get $run7 WINDOW.viec-a); wb=$(orch_env_get $run7 WINDOW.viec-b); wd=$(orch_env_get $run7 WINDOW)
+wa=$(orch_env_get $run7 WINDOW.task-a); wb=$(orch_env_get $run7 WINDOW.task-b); wd=$(orch_env_get $run7 WINDOW)
 assert_soon $((nw+3)) "3 groups -> 3 tabs" nwin
 assert_soon 2 "group A tab: 2 panes" nblocks_in $ORCH_SESSION $wa
 assert_soon 1 "group B tab: 1 pane" nblocks_in $ORCH_SESSION $wb
 assert_soon 1 "default tab: 1 pane" nblocks_in $ORCH_SESSION $wd
-assert_soon "việc A" "tab named by group" tab_label $ORCH_SESSION $wa
+assert_soon "task A" "tab named by group" tab_label $ORCH_SESSION $wa
 assert_soon $slug7 "default tab named by slug" tab_label $ORCH_SESSION $wd
 assert_eq $ns "$(nsess_own)" "groups: no new session"
 orch-worker-start --group $run7 E r 0 0 0 0 >/dev/null 2>&1; assert_eq 1 $? "--group without a name -> 1"
@@ -270,16 +270,16 @@ assert_soon 6 "late --size: 6 panes" nblocks_in $ORCH_SESSION $w9
 write_map() { # run
   cat > $1/map.md <<'EOF'
 # t
---- lát 1
-## Cột
-- [~] a #a @W1 · xong khi: x
-- [ ] b #b @W2 <a · xong khi: x
-- [!] c #c @W3 · xong khi: hỏi @Nobody
-- [ ] d #d @W4 · xong khi: x
-- [ ] d2 #d2 @W4 · xong khi: x
-- [x] e #e @W5 · xong khi: x
+--- slice 1
+## Column
+- [~] a #a @W1 · done when: x
+- [ ] b #b @W2 <a · done when: x
+- [!] c #c @W3 · done when: ask @Nobody
+- [ ] d #d @W4 · done when: x
+- [ ] d2 #d2 @W4 · done when: x
+- [x] e #e @W5 · done when: x
 
-## @cơ chế
+## @mechanism
 - [ ] not a card @W6
 EOF
 }
@@ -300,11 +300,11 @@ print "OWNS: -" > $run11/brief-W2.md; orch-worker-start --size 6 --group h $run1
 assert_eq 6 "$(orch_env_get $run11 SIZE.h)" "--size wins over map"
 # one worker on the map: old behaviour
 run12=$(orch-run-new $repo "orchtest mapone")
-print -r -- $'# t\n## C\n- [ ] a #a @W1 · xong khi: x' > $run12/map.md
+print -r -- $'# t\n## C\n- [ ] a #a @W1 · done when: x' > $run12/map.md
 print "OWNS: -" > $run12/brief-W1.md; orch-worker-start $run12 W1 r 0 0 0 0 >/dev/null 2>&1; assert_eq 0 $? "mapone: start"
 assert_eq "" "$(orch_env_get $run12 SIZE.-)" "map with 1 worker: no SIZE"
 # worker prompt forbids co-author trailers and commands outside the project
-assert_contains "$(cat $ORCH_BIN/orch-worker-start 2>/dev/null || cat $BIN/orch-worker-start)" "Không ghi Co-Authored-By" "prompt forbids Co-Authored-By"
+assert_contains "$(cat $ORCH_BIN/orch-worker-start 2>/dev/null || cat $BIN/orch-worker-start)" "Do not add Co-Authored-By" "prompt forbids Co-Authored-By"
 # --- d5: lock tests
 run8=$(orch-run-new $repo "orchtest lockrace")
 # (1) several contenders take over the lock of a dead pid: the critical sections never overlap, every one runs

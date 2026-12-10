@@ -1,20 +1,20 @@
 # Playbook: ship
 
-Đưa branch của run qua người kiểm độc lập rồi mở PR. Dùng sau khi mọi worker đã merge.
+Put the run branch through an independent checker, then open a PR. Use after every worker has been merged.
 
-1. **Viết `$RUN/review.md`:** nguyên văn yêu cầu gốc của người dùng, cách chạy thử, tiêu chí đạt. Không kể mày đã làm thế nào — reviewer phải có ngữ cảnh sạch.
-   Xong khi: người chưa biết gì về run đọc file là kiểm được.
-2. **Mở reviewer:** `bin/orch-review $RUN`. Nó chạy worker `R<n>` (sonnet, không sửa code) trên worktree riêng tại HEAD của branch run, và in block id.
-   Xong khi: có block id.
-3. **Đợi** dòng `R<n> finished` từ `orch-listen`. Không poll. Reviewer không đi qua `orch-verify` / `orch-merge`.
-   Xong khi: thấy dòng đó. Nếu là `limit` thì xử lý hết quota như §7 của `../SKILL.md`.
-4. **Lấy kết quả:** `bin/orch-review $RUN --collect`. Nó ghi `$RUN/verdict` (verdict và sha đã kiểm).
-   - exit 0 (PASS) → bước 5.
-   - exit 1 (FAIL) → đọc phần lý do của reviewer, giao worker sửa (brief mới, verify và merge như thường; thêm trần tiền thì theo §5), rồi quay lại bước 2. Tối đa 2 vòng sửa; vẫn FAIL thì hỏi người dùng.
-   - exit 2 (chưa có kết quả, không có dòng `VERDICT`, hoặc reviewer đã sửa file) → không coi là PASS; báo người dùng lý do.
+1. **Write `$RUN/review.md`:** the user's original request verbatim, how to try it out, the acceptance criteria. Don't describe how you did it — the reviewer must start with a clean context.
+   Done when: someone who knows nothing about the run can check it from this file.
+2. **Start the reviewer:** `bin/orch-review $RUN`. It runs worker `R<n>` (sonnet, no code changes) in its own worktree at the HEAD of the run branch, and prints the block id.
+   Done when: you have a block id.
+3. **Wait** for the `R<n> finished` line from `orch-listen`. Don't poll. The reviewer does not go through `orch-verify` / `orch-merge`.
+   Done when: you see that line. If it is `limit`, handle the exhausted quota as in §7 of `../SKILL.md`.
+4. **Collect the result:** `bin/orch-review $RUN --collect`. It writes `$RUN/verdict` (the verdict and the sha that was checked).
+   - exit 0 (PASS) → step 5.
+   - exit 1 (FAIL) → read the reviewer's reasons, assign a worker to fix (new brief, verify and merge as usual; extra spending caps follow §5), then go back to step 2. At most 2 fix rounds; if it still FAILs, ask the user.
+   - exit 2 (no result yet, no `VERDICT` line, or the reviewer edited files) → don't treat it as PASS; tell the user why.
 
-   Xong khi: verdict là PASS.
-5. **Mở PR:** `bin/orch-ship $RUN`. Nó push branch run lên `orch/<slug>`, tạo PR và in URL. In `REFUSED` (exit 6: chưa PASS, hoặc branch đã đổi sau khi kiểm) → quay lại bước 2 nếu branch đổi, còn lại hỏi người dùng. Không tự push hay tạo PR bằng tay để lách.
-   Xong khi: có URL của PR.
-6. **Bàn giao** theo §8 của `../SKILL.md`, kèm URL. **Hỏi người dùng trước khi merge PR, tag, hay deploy.**
-   Xong khi: người dùng đã nhận bàn giao.
+   Done when: the verdict is PASS.
+5. **Open the PR:** `bin/orch-ship $RUN`. It pushes the run branch to `orch/<slug>`, creates the PR, and prints the URL. If it prints `REFUSED` (exit 6: no PASS yet, or the branch changed after the check) → go back to step 2 if the branch changed, otherwise ask the user. Don't push or create the PR by hand to get around it.
+   Done when: you have the PR URL.
+6. **Hand over** as in §8 of `../SKILL.md`, with the URL. **Ask the user before merging the PR, tagging, or deploying.**
+   Done when: the user has received the handoff.

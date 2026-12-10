@@ -12,7 +12,7 @@ awk -F'\t' -v OFS='\t' '
 function pct(i, r, c) { return i+r+c > 0 ? sprintf("%.1f", 100*r/(i+r+c)) : "-" }
 function add(k) { tin[k]+=$10; tout[k]+=$11; tr[k]+=$12; tc[k]+=$13; tcost[k]+=cost; turns[k]++ }
 function row(name, k) { print name, turns[k], tin[k]+0, tout[k]+0, tr[k]+0, tc[k]+0, pct(tin[k], tr[k], tc[k]), sprintf("%.4f", tcost[k]) }
-NR==1 { print "W","lượt","model","subtype","account","input","output","cache_read","cache_create","hit%","cost"; next }
+NR==1 { print "W","turn","model","subtype","account","input","output","cache_read","cache_create","hit%","cost"; next }
 {
   total = $9 + 0; cost = total
   if ($14 != "" && total > 0) { if (total >= prev[$14]) cost = total - prev[$14]; prev[$14] = total }
@@ -23,7 +23,7 @@ NR==1 { print "W","lượt","model","subtype","account","input","output","cache_
   add("w" $1); add("a" acct)
 }
 END {
-  h = "lượt" OFS "input" OFS "output" OFS "cache_read" OFS "cache_create" OFS "hit%" OFS "cost"
+  h = "turn" OFS "input" OFS "output" OFS "cache_read" OFS "cache_create" OFS "hit%" OFS "cost"
   print ""; print "W", h
   for (i=1; i<=nw; i++) row(ws[i], "w" ws[i])
   print ""; print "account", h

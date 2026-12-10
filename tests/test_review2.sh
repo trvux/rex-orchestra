@@ -35,13 +35,13 @@ git -C $repo checkout -q -- README.md
 # 5 last run still running -> FAIL, not the stale previous run
 start S 1 "print x > own/s.txt && git add . && $C s"
 print -r -- $'S\tstarted\t2' >> $run/events.tsv
-out=$(orch-verify $run S); assert_contains "$out" $'exit\tFAIL\tlần 2 đang chạy' "stale run not used"
+out=$(orch-verify $run S); assert_contains "$out" $'exit\tFAIL\trun 2 is still running' "stale run not used"
 
 # 3 '!' and quotes in a resume message reach the worker intact
 start P 1 "print x > own/p.txt && git add . && $C p"
-orch-worker-resume $run P -- 'sửa !important: "x" $HOME `id` !!' >/dev/null; assert_eq 0 $? "resume with !"
+orch-worker-resume $run P -- 'fix !important: "x" $HOME `id` !!' >/dev/null; assert_eq 0 $? "resume with !"
 wait_for $run/events.tsv $'^P\tfinished\t2' 15; assert_eq 0 $? "resume with ! actually ran"
-assert_contains "$(tail -1 $FAKE_ARGS_LOG)" 'sửa !important: "x" $HOME `id` !!' "message intact"
+assert_contains "$(tail -1 $FAKE_ARGS_LOG)" 'fix !important: "x" $HOME `id` !!' "message intact"
 
 # 7 --allow as last arg must not hang; empty role rejected
 timeout 5 $BIN/orch-worker-resume $run P --allow >/dev/null 2>&1; c=$?
