@@ -66,14 +66,18 @@ rstatus working "$W: $role (lần $n)"
 print -P "%B[$W lần $n]%b $model/$effort · tối đa $turns lượt, \$$budget · $perm"
 cd $cwd || orch_die "orch-worker-exec: cannot cd $cwd"
 # which account pays for this turn (masked in log.md; account.last keeps only a hash). Never fails the run.
-email=$(timeout 10 ${ORCH_CLAUDE:-claude} auth status < /dev/null 2>/dev/null | jq -r '.email // empty' 2>/dev/null)
-if [[ $email == ?*@?* ]]; then
-  who="${${email%@*}[1,3]}***@${email##*@}"
-  hash=$(print -rn -- $email | shasum | cut -d' ' -f1)
+# $W.account (hash of this turn's account) lets orch-worker-resume tell two accounts with the same mask apart.
+email=$(orch_account_email)
+account=$(orch_account_mask $email)
+if [[ -n $email ]]; then
+  who=$account
+  hash=$(orch_hash $email)
   [[ -s $run/account.last && $(<$run/account.last) != $hash ]] && who+=" (đổi account)"
   print -r -- $hash > $run/account.last
+  print -r -- $hash > $run/$W.account
 else
   who="không rõ"
+  rm -f $run/$W.account
 fi
 orch_log $run "$W: account $who"
 $cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
@@ -88,28 +92,46 @@ $cmd < /dev/null 2>>$run/$W.$n.err | tee $log | jq -rR --unbuffered '
 code=$pipestatus[1]
 
 res=$(jq -c 'select(.type=="result")' $log 2>/dev/null | tail -1)
+# usage limit: only a failed turn counts (a successful one may just talk about rate limits)
+limit=""
+if [[ -z $res || $code != 0 ]] || print -r -- $res | jq -e '.subtype != "success" or .is_error == true' >/dev/null; then
+  { [[ -n $res ]] && print -r -- $res | jq -r '.result // "", (.errors[]? | tostring)'; cat $run/$W.$n.err; } 2>/dev/null \
+    | grep -qiE 'hit your limit|usage limit|rate limit' && limit=1
+fi
+limit_head=$'STATUS: failed\nSUMMARY: hết quota (usage limit); đổi account hoặc chờ reset rồi resume'
 if [[ -n $res ]]; then
   print -r -- $res | jq -r '.result // ""' > $run/result-$W.md
   [[ -s $run/result-$W.md ]] || print -r -- $'STATUS: failed\nSUMMARY: worker không để lại tin nhắn cuối' > $run/result-$W.md
-  if [[ $(print -r -- $res | jq -r .subtype) != success || $code != 0 ]] && ! grep -q '^STATUS:' $run/result-$W.md; then
+  subtype=$(print -r -- $res | jq -r .subtype)
+  [[ -n $limit ]] && subtype=limit
+  if [[ -n $limit ]]; then
+    body=$(<$run/result-$W.md)
+    print -r -- "$limit_head"$'\n'"$body" > $run/result-$W.md
+  elif [[ $subtype != success || $code != 0 ]] && ! grep -q '^STATUS:' $run/result-$W.md; then
     body=$(<$run/result-$W.md)
     print -r -- "STATUS: failed"$'\n'"SUMMARY: claude dừng với lỗi $(print -r -- $res | jq -r .subtype) exit=$code"$'\n'"$body" > $run/result-$W.md
   fi
-  print -r -- $res | jq -r --arg w $W --arg n $n --arg m $model --arg e $effort --arg c $code \
-    '[$w,$n,$m,$e,.subtype,$c,.num_turns,.duration_ms,.total_cost_usd,.usage.input_tokens,.usage.output_tokens,
-      .usage.cache_read_input_tokens,.usage.cache_creation_input_tokens,.session_id] | map(tostring) | join("\t")' >> $run/metrics.tsv
-  subtype=$(print -r -- $res | jq -r .subtype)
+  print -r -- $res | jq -r --arg w $W --arg n $n --arg m $model --arg e $effort --arg c $code --arg st $subtype --arg a $account \
+    '[$w,$n,$m,$e,$st,$c,.num_turns,.duration_ms,.total_cost_usd,.usage.input_tokens,.usage.output_tokens,
+      .usage.cache_read_input_tokens,.usage.cache_creation_input_tokens,.session_id,$a] | map(tostring) | join("\t")' >> $run/metrics.tsv
   denials=$(print -r -- $res | jq -r '.permission_denials | length')
 else
-  print -r -- $'STATUS: failed\nSUMMARY: không có dòng result (claude chết giữa chừng?), xem '"$W.$n.err" > $run/result-$W.md
-  print -r -- "$W"$'\t'"$n"$'\t'"$model"$'\t'"$effort"$'\tno_result\t'"$code"$'\t\t\t\t\t\t\t\t' >> $run/metrics.tsv
-  subtype=no_result denials=0
+  if [[ -n $limit ]]; then
+    subtype=limit
+    print -r -- "$limit_head"$'\n'"xem $W.$n.err" > $run/result-$W.md
+  else
+    subtype=no_result
+    print -r -- $'STATUS: failed\nSUMMARY: không có dòng result (claude chết giữa chừng?), xem '"$W.$n.err" > $run/result-$W.md
+  fi
+  print -r -- "$W"$'\t'"$n"$'\t'"$model"$'\t'"$effort"$'\t'"$subtype"$'\t'"$code"$'\t\t\t\t\t\t\t\t\t'"$account" >> $run/metrics.tsv
+  denials=0
 fi
 print -r -- "$W"$'\tfinished\t'"$n"$'\t'"$subtype"$'\texit='"$code"$'\tdenials='"$denials" >> $run/events.tsv
 {
   rstate=done rmsg=$(sed -n 's/^SUMMARY:[[:space:]]*//p' $run/result-$W.md | head -1)
   rstat=$(sed -n 's/^STATUS:[[:space:]]*//p' $run/result-$W.md | head -1)
-  if (( ${denials:-0} > 0 )); then
+  if [[ $subtype == limit ]]; then rstate=blocked rmsg="hết quota"
+  elif (( ${denials:-0} > 0 )); then
     rstate=blocked
     rmsg="cần quyền: $(print -r -- $res | jq -r '[.permission_denials[]? | (.tool_name // "")] | first // ""' 2>/dev/null)"
   elif [[ $subtype == error_max_turns ]]; then rstate=blocked rmsg="hết lượt"

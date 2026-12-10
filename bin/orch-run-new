@@ -29,7 +29,7 @@ git -C $project worktree add -q -b $branch $run/wt-main $base || { rm -rf $run; 
 
 print -r -- "# $slug"$'\n'"--- lát 1"$'\n\n'"## @cơ chế" > $run/map.md
 : > $run/log.md; : > $run/workers.tsv; : > $run/events.tsv
-print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost_usd\tinput_tokens\toutput_tokens\tcache_read\tcache_create\tsession_id' > $run/metrics.tsv
+print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost_usd\tinput_tokens\toutput_tokens\tcache_read\tcache_create\tsession_id\taccount' > $run/metrics.tsv
 
 {
   print -r -- "SESSION=$sid"

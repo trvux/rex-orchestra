@@ -1,0 +1,31 @@
+#!/bin/zsh
+# orch-usage <run>: token and cost per turn from metrics.tsv, then totals per worker and per account.
+# hit% = cache_read / (input + cache_read + cache_create).
+# cost_usd in metrics.tsv is cumulative over a resumed session (tokens are per turn), so a turn's cost is the
+# difference from the previous turn of the same session_id. 0 = nothing reported (previous total kept);
+# lower than the previous total = the counter restarted, taken as is.
+source ${0:A:h}/_orch-common
+(( $# == 1 )) || orch_die "usage: orch-usage <run>"
+run=${1:A}
+[[ -f $run/metrics.tsv ]] || orch_die "orch-usage: no $run/metrics.tsv"
+awk -F'\t' -v OFS='\t' '
+function pct(i, r, c) { return i+r+c > 0 ? sprintf("%.1f", 100*r/(i+r+c)) : "-" }
+function add(k) { tin[k]+=$10; tout[k]+=$11; tr[k]+=$12; tc[k]+=$13; tcost[k]+=cost; turns[k]++ }
+function row(name, k) { print name, turns[k], tin[k]+0, tout[k]+0, tr[k]+0, tc[k]+0, pct(tin[k], tr[k], tc[k]), sprintf("%.4f", tcost[k]) }
+NR==1 { print "W","lượt","model","subtype","account","input","output","cache_read","cache_create","hit%","cost"; next }
+{
+  total = $9 + 0; cost = total
+  if ($14 != "" && total > 0) { if (total >= prev[$14]) cost = total - prev[$14]; prev[$14] = total }
+  acct = $15 == "" ? "?" : $15   # files from before the account column
+  print $1, $2, $3, $5, acct, $10+0, $11+0, $12+0, $13+0, pct($10, $12, $13), sprintf("%.4f", cost)
+  if (!(("w" $1) in turns)) ws[++nw] = $1
+  if (!(("a" acct) in turns)) as[++na] = acct
+  add("w" $1); add("a" acct)
+}
+END {
+  h = "lượt" OFS "input" OFS "output" OFS "cache_read" OFS "cache_create" OFS "hit%" OFS "cost"
+  print ""; print "W", h
+  for (i=1; i<=nw; i++) row(ws[i], "w" ws[i])
+  print ""; print "account", h
+  for (i=1; i<=na; i++) row(as[i], "a" as[i])
+}' $run/metrics.tsv

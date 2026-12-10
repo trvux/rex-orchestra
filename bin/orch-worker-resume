@@ -2,6 +2,9 @@
 # orch-worker-resume <run> <W> [--allow TOOL]... -- <message>
 # Continues W's last session in its pane. Without --allow it is a fix-up resume: at most 2 per
 # worker (then prints LIMIT<TAB>W, exit 3). With --allow it is a permission grant: not counted.
+# After a turn that ran out of quota (subtype limit) the resume is kind "limit": not counted either.
+# Prints ACCOUNT-CHANGED<TAB>W<TAB>old<TAB>new when claude is now logged in as someone else than on W's
+# last turn (that account has no prompt cache for the session); resumes anyway.
 source ${0:A:h}/_orch-common
 run=${1:A} W=$2; shift 2
 allow=()
@@ -24,7 +27,10 @@ sid=$(awk -F'\t' -v w=$W '$1==w && $14!=""{s=$14} END{print s}' $run/metrics.tsv
 
 touch $run/resumes.tsv
 [[ -f $run/verified.txt ]] && { grep -vxF -- $W $run/verified.txt > $run/verified.tmp; mv $run/verified.tmp $run/verified.txt; }   # must re-verify
-if (( ! $#allow )); then
+lastsub=$(awk -F'\t' -v w=$W '$1==w{s=$5} END{print s}' $run/metrics.tsv)
+if [[ $lastsub == limit ]]; then
+  kind=limit
+elif (( ! $#allow )); then
   fixes=$(awk -F'\t' -v w=$W '$1==w && $2=="fix"' $run/resumes.tsv | wc -l)
   if (( fixes >= 2 )); then
     print -r -- "LIMIT"$'\t'"$W"
@@ -34,6 +40,15 @@ if (( ! $#allow )); then
   kind=fix
 else
   kind=allow
+fi
+old=$(awk -F'\t' -v w=$W '$1==w{a=$15} END{print a}' $run/metrics.tsv)   # empty: metrics from before the column
+if [[ -n $old && $old != '?' ]]; then
+  email=$(orch_account_email)
+  new=$(orch_account_mask $email)
+  if [[ -n $email ]] && { [[ $new != $old ]] || [[ -s $run/$W.account && $(<$run/$W.account) != $(orch_hash $email) ]] }; then
+    print -r -- "ACCOUNT-CHANGED"$'\t'"$W"$'\t'"$old"$'\t'"$new"
+    orch_log $run "ACCOUNT-CHANGED $W: $old -> $new"
+  fi
 fi
 # The command goes into a file and the pane runs `zsh <file>`: an interactive shell would
 # history-expand '!' in a typed command line.
