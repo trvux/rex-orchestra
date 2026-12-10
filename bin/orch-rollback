@@ -1,0 +1,203 @@
+#!/bin/zsh
+# orch-rollback <run> <W>: undo a worker already merged into the run branch (in wt-main) by reverting its
+# "orch: merge W" commit(s), newest first. History is never rewritten. Then re-run CHECK of every worker still merged.
+#   ROLLEDBACK<TAB>W (0; W leaves merged.txt and verified.txt, verdict and staged are dropped)
+#   NOT-MERGED<TAB>W (0, nothing to undo) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
+#   FAILED<TAB>W<TAB>reason (5: git refused the revert for another reason)
+#   On 2, 4 and 5 wt-main is put back exactly as it was.
+# Interrupted (INT/TERM/HUP) before CHECK finished: the revert is undone, exit 128+signal.
+# <run>/rollback.pending (W<TAB>commit before) exists while a revert is unproven; after a SIGKILL the next
+# orch-rollback puts wt-main back first.
+# Merging W again later brings only its commits made after the rolled back merge; to restore the old work,
+# revert the revert commit.
+#
+# orch-rollback <run> --shipped: for a run whose PR was already merged. Makes local branch revert/<slug> from the
+# freshly fetched default branch of origin, with a revert of the PR's merge or squash commit (found with gh;
+# ORCH_GH overrides the command), in worktree <run>/wt-revert. The user's checkout is not touched. NEVER pushes
+# or opens a PR: prints the commands to run.
+#   REVERTED<TAB>branch<TAB>worktree, then the commands (0) · CONFLICT<TAB>--shipped<TAB>files (2)
+#   REFUSED<TAB>--shipped<TAB>reason (6: PR not merged, or it looks like a rebase merge)
+# Any other error (a failing fetch included): exit 1.
+source ${0:A:h}/_orch-common
+(( $# == 2 )) || orch_die "usage: orch-rollback <run> <W> | orch-rollback <run> --shipped"
+run=${1:A} W=$2
+[[ -f $run/run.env ]] || orch_die "orch-rollback: $run is not a run dir"
+project=$(orch_env_get $run PROJECT) slug=$(orch_env_get $run SLUG)
+
+shipped() {
+  local out state oid def base wt=$run/wt-revert rb=revert/$slug parents subject files err
+  refuse() { print -r -- "REFUSED"$'\t'"--shipped"$'\t'"$*"; orch_log $run "rollback --shipped: refused ($*)"; exit 6; }
+  out=$(cd $project && ${ORCH_GH:-gh} pr view orch/$slug --json state,mergeCommit) \
+    || orch_die "orch-rollback: gh pr view orch/$slug failed"
+  state=$(print -r -- $out | jq -r '.state // empty') || orch_die "orch-rollback: gh gave invalid JSON"
+  oid=$(print -r -- $out | jq -r '.mergeCommit.oid // empty')
+  [[ $state == MERGED ]] || refuse "PR of orch/$slug is ${state:-unknown}, not MERGED"
+  [[ -n $oid ]] || refuse "gh reports no merge commit for orch/$slug"
+
+  def=$(git -C $project ls-remote --symref origin HEAD | sed -n $'s|^ref: refs/heads/\\(.*\\)\tHEAD$|\\1|p')
+  [[ -n $def ]] || orch_die "orch-rollback: cannot reach origin or find its default branch"
+  git -C $project fetch -q --no-tags origin +refs/heads/${def}:refs/remotes/origin/${def} \
+    || orch_die "orch-rollback: git fetch origin $def failed"
+  base=$(git -C $project rev-parse --verify -q "refs/remotes/origin/$def^{commit}") || orch_die "orch-rollback: no origin/$def"
+  git -C $project merge-base --is-ancestor $oid $base 2>/dev/null \
+    || orch_die "orch-rollback: merge commit ${oid[1,7]} is not in origin/$def"
+
+  instructions() {
+    print -r -- "REVERTED"$'\t'"$rb"$'\t'"$wt"
+    print -r -- "Nothing was pushed. To open the revert PR, run:"
+    print -r -- "  git -C ${(q)project} push origin $rb"
+    print -r -- "  (cd ${(q)project} && gh pr create --head $rb --base ${(q)def} --title ${(qq):-Revert $slug} --body ${(qq):-This reverts commit $oid.})"
+  }
+  if git -C $project rev-parse --verify -q refs/heads/$rb >/dev/null; then
+    # made by an earlier call: say it again
+    if [[ -n $(git -C $project log --format=%h -F --grep="This reverts commit $oid" $base..refs/heads/$rb) ]]; then
+      instructions; return 0
+    fi
+    # no commit of its own (an earlier call died midway): safe to remake
+    git -C $project merge-base --is-ancestor refs/heads/$rb $base \
+      || orch_die "orch-rollback: branch $rb already exists with other commits; rename or delete it first"
+  fi
+
+  parents=($(git -C $project rev-list --parents -n 1 $oid)); shift parents
+  mainline=()
+  if (( $#parents > 1 )); then
+    mainline=(-m 1)
+  else
+    # a rebase merge copies each commit, so reverting only the last one would undo a part of the PR
+    subject=$(git -C $project log -1 --format=%s $oid)
+    local from=$(orch_env_get $run BASE) branch=$(orch_env_get $run BRANCH)
+    local subjects=(${(f)"$(git -C $project log --no-merges --format=%s $from..$branch 2>/dev/null)"})
+    (( $#subjects > 1 && ${subjects[(Ie)$subject]} )) \
+      && refuse "${oid[1,7]} looks like one commit of a rebase merge: revert the PR's commits by hand"
+  fi
+
+  if [[ -e $wt ]]; then
+    git -C $project worktree remove --force $wt >/dev/null 2>&1
+    rm -rf "${wt:?}"
+  fi
+  git -C $project worktree prune
+  git -C $project worktree add -q --no-track -B $rb $wt $base || orch_die "orch-rollback: worktree add failed"
+  drop() { git -C $project worktree remove --force $wt >/dev/null 2>&1; git -C $project branch -q -D $rb; }
+  if ! err=$(git -C $wt revert --no-edit $mainline $oid 2>&1); then
+    files=(${(0)"$(git -C $wt -c core.quotePath=false diff --name-only -z --diff-filter=U)"})
+    drop
+    if (( $#files )); then
+      print -r -- "CONFLICT"$'\t'"--shipped"$'\t'"${(j: :)files}"
+      orch_log $run "rollback --shipped: CONFLICT in ${(j: :)files}, needs the user"
+      exit 2
+    fi
+    orch_die "orch-rollback: git revert ${oid[1,7]} failed: ${${(f)err}[1]}"
+  fi
+  orch_log $run "rollback --shipped: branch $rb reverts ${oid[1,7]} (not pushed)"
+  instructions
+}
+
+if [[ $W == --shipped ]]; then shipped; exit 0; fi
+
+[[ -n $(orch_worker_field $run $W 1) ]] || orch_die "orch-rollback: $W not in workers.tsv"
+main=$run/wt-main pending=$run/rollback.pending
+[[ -d $main ]] || orch_die "orch-rollback: no $main"
+[[ ! -e $run/merge.pending ]] || orch_die "orch-rollback: an unproven merge is pending ($run/merge.pending); run orch-merge for that worker first"
+
+# undo_revert <W> <commit>: put wt-main back, but only if nothing except reverts of W was added since <commit>
+undo_revert() {
+  local s
+  git -C $main merge-base --is-ancestor $2 HEAD || return 1
+  for s in ${(f)"$(git -C $main log --first-parent --format=%s $2..HEAD)"}; do
+    [[ $s == "Revert \"orch: merge $1\"" ]] || return 1
+  done
+  git -C $main revert --quit 2>/dev/null
+  git -C $main reset -q --hard $2 && git -C $main clean -fdq || return 1
+  rm -f $pending
+}
+if [[ -f $pending ]]; then
+  IFS=$'\t' read -r pw pc < $pending
+  [[ -n $pw && -n $pc ]] && undo_revert $pw $pc || orch_die "orch-rollback: cannot undo the interrupted rollback in $pending, needs the user"
+  print -u2 -r -- "orch-rollback: undid the interrupted rollback of $pw"
+  orch_log $run "rollback $pw: previous attempt was interrupted midway, revert undone"
+fi
+# untracked files too: restoring wt-main cleans them
+[[ -z $(git -C $main status --porcelain) ]] || orch_die "orch-rollback: wt-main has uncommitted or untracked files"
+
+# bookkeeping once W's changes are out of the run branch
+forget() {
+  local f
+  for f in $run/merged.txt $run/verified.txt; do
+    [[ -f $f ]] || continue
+    grep -vx -- $W $f > $f.tmp; mv $f.tmp $f
+  done
+  rm -f "${run:?}/verdict" "${run:?}/staged"
+}
+
+# merges of W in this run (BASE..HEAD: older runs used the same subjects) that are not reverted yet
+base=$(orch_env_get $run BASE)
+merges=(${(f)"$(git -C $main log --first-parent --merges --format=%H -E --grep="^orch: merge $W\$" $base..HEAD)"}) \
+  || orch_die "orch-rollback: cannot read the history of wt-main"
+todo=()
+for m in $merges; do
+  [[ -n $(git -C $main log --format=%h -F --grep="This reverts commit $m" $m..HEAD) ]] || todo+=($m)
+done
+if (( ! $#todo )); then
+  # reverted earlier but the bookkeeping was cut short
+  if (( $#merges )) && grep -qx -- $W $run/merged.txt 2>/dev/null; then
+    forget; print -r -- "ROLLEDBACK"$'\t'"$W"; exit 0
+  fi
+  print -r -- "NOT-MERGED"$'\t'"$W"; exit 0
+fi
+
+before=$(git -C $main rev-parse HEAD)
+cpid=
+restore() { undo_revert $W $before || orch_die "orch-rollback: could not restore wt-main to $before, needs the user"; }
+interrupted() { # signal number
+  trap '' INT TERM HUP
+  [[ -n $cpid ]] && { kill -TERM $cpid 2>/dev/null; wait $cpid 2>/dev/null; }
+  if undo_revert $W $before; then orch_log $run "rollback $W: interrupted, revert undone"
+  else orch_log $run "rollback $W: interrupted, could not undo the revert (the next run will retry)"; fi
+  exit $(( 128 + $1 ))
+}
+trap 'interrupted 1' HUP
+trap 'interrupted 2' INT
+trap 'interrupted 15' TERM
+print -r -- "$W"$'\t'"$before" > $pending.tmp && mv $pending.tmp $pending || orch_die "orch-rollback: cannot write $pending"
+
+for m in $todo; do
+  # -n + commit: our own message, and an empty revert (changes already gone) is not an error
+  if ! err=$(git -C $main revert -n -m 1 $m 2>&1) \
+     || ! err=$(git -C $main commit -q --allow-empty -m "Revert \"orch: merge $W\"" -m "This reverts commit $m." 2>&1); then
+    files=(${(0)"$(git -C $main -c core.quotePath=false diff --name-only -z --diff-filter=U)"})
+    restore
+    if (( $#files )); then
+      print -r -- "CONFLICT"$'\t'"$W"$'\t'"${(j: :)files}"
+      orch_log $run "rollback $W: CONFLICT in ${(j: :)files}, needs the user"
+      exit 2
+    fi
+    why=$(print -r -- $err | grep -m1 -iE 'error|fatal')
+    print -r -- "FAILED"$'\t'"$W"$'\t'"${why:-revert failed}"
+    orch_log $run "rollback $W: could not revert (${why:-?}), needs the user"
+    exit 5
+  fi
+done
+
+broke=()
+still=(${(f)"$(cat $run/merged.txt 2>/dev/null)"})
+for w in ${still:#$W}; do
+  check=$(orch_brief_field $run/brief-$w.md CHECK)
+  [[ -z $check ]] && continue
+  (trap - INT QUIT; cd $main && exec timeout -k 5 300 zsh -c "$check") > $run/rollback-$W-check-$w.log 2>&1 &
+  cpid=$!
+  wait $cpid || broke+=($w)
+  cpid=
+done
+# CHECK may leave build output or touched files: wt-main must stay clean for the next merge
+git -C $main reset -q --hard HEAD && git -C $main clean -fdq
+if (( $#broke )); then
+  restore
+  print -r -- "BROKE"$'\t'"$W"$'\t'"${(j: :)broke}"
+  orch_log $run "rollback $W: would break the CHECK of ${(j: :)broke}, revert undone"
+  exit 4
+fi
+trap '' INT TERM HUP   # CHECK passed: finish the bookkeeping
+rm -f $pending
+forget
+print -r -- "ROLLEDBACK"$'\t'"$W"
+orch_log $run "rollback $W: reverted, the CHECK of every worker still merged passes"

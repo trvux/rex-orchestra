@@ -1,6 +1,7 @@
 #!/bin/zsh
 # orch-ship <run>: push the run branch to origin as orch/<slug> and open a PR (gh; ORCH_GH overrides the command).
-# Only when <run>/verdict (orch-review --collect) is PASS for the current HEAD of the run branch.
+# Only when <run>/verdict (orch-review --collect) is PASS for the current HEAD of the run branch and, if
+# <run>/stage.md exists, <run>/staged (orch-stage) is PASS for that HEAD too.
 # Prints the PR URL; otherwise REFUSED<TAB>reason, exit 6. Never merges, tags, deploys or force pushes.
 source ${0:A:h}/_orch-common
 (( $# == 1 )) || orch_die "usage: orch-ship <run>"
@@ -14,6 +15,12 @@ IFS=$'\t' read -r v sha < $run/verdict
 [[ $v == PASS ]] || refuse "verdict is ${v:-empty}"
 head=$(git -C $project rev-parse --verify -q "refs/heads/$branch^{commit}") || refuse "no branch $branch"
 [[ $sha == $head ]] || refuse "verdict is for ${sha[1,7]} but HEAD is ${head[1,7]}: review again"
+if [[ -f $run/stage.md ]]; then
+  [[ -f $run/staged ]] || refuse "not staged yet (run orch-stage)"
+  IFS=$'\t' read -r st ssha < $run/staged
+  [[ $st == PASS ]] || refuse "staging is ${st:-empty} (run orch-stage)"
+  [[ $ssha == $head ]] || refuse "staging is for ${ssha[1,7]} but HEAD is ${head[1,7]}: run orch-stage again"
+fi
 
 remote=orch/$slug
 # push the reviewed commit itself (the branch may move meanwhile); no '+', so never a forced update
