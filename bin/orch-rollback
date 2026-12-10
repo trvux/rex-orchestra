@@ -1,7 +1,8 @@
 #!/bin/zsh
 # orch-rollback <run> <W>: undo a worker already merged into the run branch (in wt-main) by reverting its
 # "orch: merge W" commit(s), newest first. History is never rewritten. Then re-run CHECK of every worker still merged.
-#   ROLLEDBACK<TAB>W (0; W leaves merged.txt and verified.txt, verdict and staged are dropped)
+#   ROLLEDBACK<TAB>W (0; W leaves merged.txt and verified.txt, verdict and staged are dropped;
+#   <run>/rolledback.txt gets W<TAB>branch commit that was undone<TAB>turns of W so far, read by orch-status)
 #   NOT-MERGED<TAB>W (0, nothing to undo) · CONFLICT<TAB>W<TAB>files (2) · BROKE<TAB>W<TAB>Ws (4)
 #   FAILED<TAB>W<TAB>reason (5: git refused the revert for another reason)
 #   On 2, 4 and 5 wt-main is put back exactly as it was.
@@ -121,7 +122,12 @@ fi
 
 # bookkeeping once W's changes are out of the run branch
 forget() {
-  local f
+  local f undone turns
+  # orch-status shows W as rolled back while its branch and turn count are still these
+  undone=$(git -C $main rev-parse --verify -q "$merges[1]^2")
+  turns=$(awk -F'\t' -v w=$W '$1==w && $2=="started"{n++} END{print n+0}' $run/events.tsv 2>/dev/null)
+  f=$run/rolledback.txt
+  { [[ -f $f ]] && awk -F'\t' -v w=$W '$1!=w' $f; print -r -- "$W"$'\t'"$undone"$'\t'"${turns:-0}"; } > $f.tmp && mv $f.tmp $f
   for f in $run/merged.txt $run/verified.txt; do
     [[ -f $f ]] || continue
     grep -vx -- $W $f > $f.tmp; mv $f.tmp $f

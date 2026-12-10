@@ -1,8 +1,8 @@
 #!/bin/zsh
 # orch-status [<run>]: one screen about a run, to pick it up again (e.g. after /clear). Read-only.
 # Without <run>: the run named by <runs>/CURRENT.<id of $REX_BLOCK>.
-# Shows the run, approval, one row per worker, cost against the budget caps, the review verdict, and a
-# "next:" line saying what the orchestrator should do. Exit 0; 1 when there is no such run.
+# Shows the run, approval, one row per worker, cost against the budget caps, the review verdict, the staging
+# result (runs with stage.md), and a "next:" line saying what the orchestrator should do (stage, review, ship). Exit 0; 1 when there is no such run.
 source ${0:A:h}/_orch-common
 (( $# <= 1 )) || orch_die "usage: orch-status [<run>]"
 if (( $# )); then run=${1:A}
@@ -32,6 +32,16 @@ if [[ -f $run/metrics.tsv ]]; then
     if [[ ${line%% *} == '=' ]]; then total=${line##* }; else cost[${line%% *}]=${line##* }; fi
   done
 fi
+
+# rolled_back <W>: undone by orch-rollback, and since then no new commit on its branch and no new turn
+rolled_back() {
+  local undone turns now
+  [[ -f $run/rolledback.txt ]] || return 1
+  IFS=$'\t' read -r undone turns <<< "$(awk -F'\t' -v w=$1 '$1==w{print $2"\t"$3}' $run/rolledback.txt)"
+  [[ -n $undone ]] || return 1
+  now=$(awk -F'\t' -v w=$1 '$1==w && $2=="started"{n++} END{print n+0}' $run/events.tsv 2>/dev/null)
+  [[ ${now:-0} == $turns && $(git -C $project rev-parse --verify -q refs/heads/orch/$slug/$1) == $undone ]]
+}
 
 # since_turn <W> <pattern>: last log.md line matching pattern written after W's latest turn began
 since_turn() {
@@ -67,6 +77,7 @@ for W in ${(f)"$(cut -f1 $run/workers.tsv)"}; do
       if [[ $sub == stopped ]]; then state=stopped; else state="finished $sub"; fi ;;
     *) state="not started" ;;
   esac
+  [[ $merged == no && $state != (running|died) ]] && rolled_back $W && state="rolled back"
   printf '%-4s %-12s %-8s %-28s %-5s %-8s %-6s $%.2f\n' $W "${role[1,12]}" $model "$state" $fixes/2 $verified $merged ${cost[$W]:-0}
 
   if [[ -f $run/$W.sha ]]; then   # made by orch-review: judged by the verdict, not verify/merge
@@ -75,7 +86,7 @@ for W in ${(f)"$(cut -f1 $run/workers.tsv)"}; do
   fi
   if [[ $state == died ]]; then : ${died:="orch-stop $run $W  (its process is gone without reporting)"}
   elif [[ $state == running ]]; then running+="${running:+ }$W"
-  elif [[ $merged == yes ]]; then :
+  elif [[ $merged == yes || $state == "rolled back" ]]; then :
   elif [[ $verified == yes ]]; then
     [[ $wt != '-' ]] && : ${merge:="orch-merge $run $W"}
   elif [[ $state == "not started" ]]; then : ${todo:="$W has not reported a start: check its pane"}
@@ -99,6 +110,17 @@ if [[ -z $v ]]; then review="no verdict"
 elif [[ $sha == $head ]]; then review="$v at ${sha[1,7]} (matches HEAD)"
 else review="$v at ${sha[1,7]} (stale: HEAD is ${head[1,7]})"; fi
 print -r -- "review    $review"
+# staging gate, same conditions as orch-ship; empty $stage means nothing to do
+stage=
+if [[ -f $run/stage.md ]]; then
+  st= ssha=
+  [[ -f $run/staged ]] && IFS=$'\t' read -r st ssha < $run/staged
+  if [[ -z $st ]]; then staging="not staged" stage="orch-stage $run"
+  elif [[ $ssha != $head ]]; then staging="$st at ${ssha[1,7]} (stale: HEAD is ${head[1,7]})" stage="orch-stage $run"
+  elif [[ $st != PASS ]]; then staging="$st at ${ssha[1,7]} (matches HEAD)" stage="staging failed: fix what $run/stage.log reports, then orch-stage $run"
+  else staging="PASS at ${ssha[1,7]} (matches HEAD)"; fi
+  print -r -- "staging   $staging"
+fi
 
 if [[ -n $died ]]; then next=$died
 elif [[ -n $todo ]]; then next=$todo
@@ -109,6 +131,7 @@ elif [[ ! -s $run/workers.tsv ]]; then
   else next="get the user's approval of the plan, then orch-approve $run"; fi
 elif [[ $reviewer_state == running ]]; then next="wait for reviewer $reviewer (orch-listen $run)"
 elif [[ $reviewer_state == died ]]; then next="orch-stop $run $reviewer  (its process is gone without reporting)"
+elif [[ -n $stage ]]; then next=$stage
 elif [[ -n $v && $sha == $head ]]; then
   if [[ $v != PASS ]]; then next="review failed: fix what result-$reviewer.md reports, then orch-review $run"
   elif grep -F ' ship: PR ' $run/log.md 2>/dev/null | grep -qF "(${sha[1,7]})"; then next="shipped: hand over to the user"

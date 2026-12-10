@@ -92,6 +92,27 @@ head=$(git -C $proj rev-parse orch/demo/main)
 print -r -- $'PASS\t'$head > $run/verdict
 assert_contains "$(orch-status $run)" "PASS at ${head[1,7]} (matches HEAD)" "status: verdict matches"
 assert_eq "next: orch-ship $run" "$(next_line)" "status: next is ship"
+
+# stage.md: orch-ship refuses without a PASS from orch-stage for HEAD, so status must say stage first
+print 'STAGE: true' > $run/stage.md
+assert_contains "$(orch-status $run)" "staging   not staged" "status: not staged"
+assert_contains "$(next_line)" "next: orch-stage $run" "status: next is stage"
+print -r -- $'FAIL\t'$head > $run/staged
+assert_contains "$(orch-status $run)" "staging   FAIL at ${head[1,7]}" "status: staging failed"
+assert_contains "$(next_line)" "staging failed" "status: next is fix staging"
+assert_contains "$(next_line)" "orch-stage $run" "status: then stage again"
+print -r -- $'PASS\t'$base > $run/staged
+[[ $base == $head ]] && print -r -- $'PASS\t0000000000000000' > $run/staged
+assert_contains "$(orch-status $run)" "stale" "status: staging stale"
+assert_contains "$(next_line)" "next: orch-stage $run" "status: stale staging -> stage again"
+rm $run/verdict $run/staged
+assert_contains "$(next_line)" "next: orch-stage $run" "status: stage comes before review"
+print -r -- $'PASS\t'$head > $run/staged
+assert_eq "next: orch-review $run" "$(next_line)" "status: staged -> review"
+print -r -- $'PASS\t'$head > $run/verdict
+assert_eq "next: orch-ship $run" "$(next_line)" "status: staged and reviewed -> ship"
+rm $run/stage.md $run/staged
+
 print -r -- "- 10:01 ship: PR https://x/1 (${head[1,7]})" >> $run/log.md
 assert_contains "$(next_line)" "shipped" "status: already shipped"
 git -C $run/wt-main -c user.name=t -c user.email=t@t commit -q --allow-empty -m more
