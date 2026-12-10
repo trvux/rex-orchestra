@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- `orch-stage`: staging gate; when a run has `stage.md`, `orch-ship` requires it to pass on the current commit.
+- `orch-rollback`: revert a merged worker, or prepare a revert branch for a merged PR.
+- `orch-status`, `orch-stop` and `orch-doctor`: see a run, stop its workers, check the setup.
+
+### Fixed
+- Dollar amounts in the skill were replaced by the words of the `/orchestrate` arguments; they are now written as "USD 2".
+
 ### Changed
 - The repository is now in English: skill, playbooks and design docs.
 - `map.md` keywords are now English: `· done when:`, `--- slice N` and `## @mechanism`. The old Vietnamese keywords are not read.

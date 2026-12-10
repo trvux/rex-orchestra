@@ -228,3 +228,9 @@ Details after review #2: the diff uses `--no-renames` (renaming a PROTECTED file
   - Turning it off: `ORCH_NO_SANDBOX=1` (no `--settings` added); each run writes a sandbox on/off line to `log.md`.
   - Beyond the sandbox: consequence-2 work still runs `manual`; turn/spending caps; `permission_denials` are checked; `orch-verify` only sees changes in git.
 - **Most of the cost is in the Orchestrator**, not in the workers.
+
+## 13. Staging, rollback and operating a run
+
+- **Staging gate:** `orch-stage` runs the `STAGE:` lines of `stage.md` in a fresh detached worktree of the run branch, so leftover files cannot make them pass. If `stage.md` exists, `orch-ship` requires a PASS for the current commit.
+- **Rollback:** `orch-rollback` reverts, never rewrites history, and puts `wt-main` back if another merged worker's `CHECK` would break. `--shipped` only prepares a local revert branch; pushing is left to the user.
+- **Operating:** `orch-doctor` (preflight) and `orch-status` (state and next step) are read-only; `orch-stop` ends a worker's processes and records the turn as stopped.
