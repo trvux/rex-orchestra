@@ -37,15 +37,18 @@ rex_kill_orchtest() {   # only this process's sessions
   (( ${#ids} )) && rex session kill ${ids[@]} >/dev/null 2>&1
   return 0
 }
-# zsh: an EXIT trap set inside a function fires when the function returns, so set it here.
-trap rex_kill_orchtest EXIT
-rex_cleanup_trap() { :; }
-# Code under test derives the session from $REX_BLOCK. Never let it be the user's real pane: every test
-# gets its own throwaway orchestrator session ($T_PREFIX-lib); tests that need more override these.
-_lib_j=$(rex new $T_PREFIX-lib --json --cwd /tmp)
-export ORCH_SESSION=$(print -r -- $_lib_j | jq -r .session_id)
-export REX_BLOCK=$(print -r -- $_lib_j | jq -r '.initial_windows[0].block_ids[0]')
-[[ $ORCH_SESSION == session:* && $REX_BLOCK == block:* ]] || { print -u2 "tests/lib.sh: cannot create the $T_PREFIX-lib session"; exit 1; }
+# With ORCH_TEST_NO_REX=1 (run.sh --no-rex) no session is made: only tests that never talk to Rex may run that way.
+if [[ -z $ORCH_TEST_NO_REX ]]; then
+  # zsh: an EXIT trap set inside a function fires when the function returns, so set it here.
+  trap rex_kill_orchtest EXIT
+  rex_cleanup_trap() { :; }
+  # Code under test derives the session from $REX_BLOCK. Never let it be the user's real pane: every test
+  # gets its own throwaway orchestrator session ($T_PREFIX-lib); tests that need more override these.
+  _lib_j=$(rex new $T_PREFIX-lib --json --cwd /tmp)
+  export ORCH_SESSION=$(print -r -- $_lib_j | jq -r .session_id)
+  export REX_BLOCK=$(print -r -- $_lib_j | jq -r '.initial_windows[0].block_ids[0]')
+  [[ $ORCH_SESSION == session:* && $REX_BLOCK == block:* ]] || { print -u2 "tests/lib.sh: cannot create the $T_PREFIX-lib session"; exit 1; }
+fi
 # Rex state read right after a Rex command can lag: poll (<= 5 s) until the command's output equals <want>, then assert.
 # assert_soon <want> <name> <cmd...>
 assert_soon() {

@@ -1,7 +1,8 @@
 # Sourced by bin/orch-* (zsh). Shared helpers.
 ORCH_BIN=${${(%):-%x}:A:h}
 
-orch_runs_root() { print -r -- "${ORCH_RUNS:-$HOME/Documents/rex-orchestra/runs}"; }
+# Default: runs/ inside this repo (gitignored), wherever it was cloned.
+orch_runs_root() { print -r -- "${ORCH_RUNS:-${ORCH_BIN:h}/runs}"; }
 
 # orch_slug <text>: lowercase ASCII, Vietnamese diacritics stripped (đ->d), non-alnum -> '-'.
 orch_slug() {

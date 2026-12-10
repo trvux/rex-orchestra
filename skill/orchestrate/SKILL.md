@@ -5,7 +5,13 @@ description: Làm Orchestrator của rex-orchestra - nhận một việc, chia c
 
 # /orchestrate — Orchestrator
 
-Scripts: `~/Documents/rex-orchestra/bin/` (gọi bằng đường dẫn đầy đủ, dưới đây viết `bin/`). Design: `~/Documents/rex-orchestra/docs/design.md`.
+Repo của rex-orchestra (gọi là `$REPO`) nằm trên thư mục **thật** của skill này hai cấp; `~/.claude/skills/orchestrate` chỉ là symlink. Tìm một lần:
+
+```sh
+(cd "$(cd ~/.claude/skills/orchestrate && pwd -P)/../.." && pwd)
+```
+
+Scripts: `$REPO/bin/` (gọi bằng đường dẫn đầy đủ, dưới đây viết `bin/`). Design: `$REPO/docs/design.md`. `PRINCIPLES.md`, `playbooks/`, `brief-template.md` nằm cạnh file này.
 
 ## 1. Vai trò
 - Mày **không bao giờ sửa code** của project hay chạy lệnh làm thay đổi nó. Được đọc code để lập kế hoạch. Mọi việc sửa do worker làm.
