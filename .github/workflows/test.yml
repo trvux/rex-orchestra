@@ -1,0 +1,21 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # macOS: the platform Rex runs on; zsh and jq are preinstalled.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: orchmap/go.mod
+          cache-dependency-path: orchmap/go.sum
+      - run: zsh tests/run.sh --no-rex
