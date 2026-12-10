@@ -180,7 +180,7 @@ Sources: Anthropic — multi-agent research system; When to use multi-agent syst
 1. **Measure sub-Claude tokens** on real runs; optimize worker configuration (trim tools by task type).
 2. **Redo the TUI.** The user found the spike hard to understand: no opening sentence, the least important things stood out most, symbols had no legend, it didn't look like a flow. Need to ask the user: what question should a glance answer first. The lower part of the TUI is split into a separate mechanism diagram pane (§5.1).
 3. The TUI takes worker status from `events.tsv` / `metrics.tsv`; `enter` jumps to the worker's pane (`rex focus`).
-4. After the core (from the research report, "later" section): a Stop hook in the worker that blocks stopping while CHECK fails · a clean-context reviewer for diffs · loop detection · A2A-style status · telling later workers "what has been merged".
+4. After the core: a Stop hook in the worker that blocks stopping while CHECK fails · a clean-context reviewer for diffs · loop detection · A2A-style status · telling later workers "what has been merged".
 
 **The user's own part:** polishing the TUI (§9.2) and measuring worker + orchestrator tokens/time. The core already provides worker numbers in `metrics.tsv` (§11).
 
@@ -200,7 +200,7 @@ Sources: Anthropic — multi-agent research system; When to use multi-agent syst
 
 ## 11. Worker verification (`orch-verify`) and metrics
 
-Source: the worker-management research report in `reports/` (Anthropic, MAST, ImpossibleBench, CAID, Cognition, OpenAI, GitHub).
+Sources: Anthropic, MAST, ImpossibleBench, CAID, Cognition, OpenAI, GitHub.
 
 Worker exits → `orch-verify <run> <W>` prints one line per check, `<check>\tok|FAIL\t<detail>`, and exits 0 only if all are ok:
 1. `exit` — exit code 0 and `subtype=success` (no turn/spending cap hit).
