@@ -30,8 +30,10 @@ check() { # W subtype
   assert_eq 6 $c "$W merge exit 6"
   assert_contains "$out" "REFUSED" "$W merge REFUSED"
 }
-check W1 error_during_execution
-check W2 no_result
+check W1 limit
+check W2 limit
+assert_contains "$(cat $run/result-W1.md)" "SUMMARY: hết quota" "W1 SUMMARY says out of quota"
+assert_contains "$(cat $run/result-W2.md)" "SUMMARY: hết quota" "W2 SUMMARY says out of quota"
 assert_contains "$(cat $run/result-W1.md)" "SUMMARY: " "W1 result has SUMMARY"
 assert_contains "$(cat $run/result-W1.md)" "You've hit your limit" "W1 keeps the original error"
 
