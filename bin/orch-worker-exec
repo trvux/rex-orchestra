@@ -34,7 +34,7 @@ log=$run/$W.$n.jsonl
 pidf=${run:?}/${W:?}.pid kids=${run:?}/${W:?}.pids stopf=${run:?}/${W:?}.stop
 rm -f -- "${stopf:?}" "${kids:?}"   # left over from a turn that was killed
 # lock before the file gets its name, so nobody ever sees it unlocked
-print -r -- "$$"$'\n'"$(ps -o lstart= -p $$ 2>/dev/null)" > $pidf.tmp && zsystem flock -f pidlock $pidf.tmp && mv $pidf.tmp $pidf \
+print -r -- "$$"$'\n'"$($ORCH_BIN/orch-stop --start-time $$)" > $pidf.tmp && zsystem flock -f pidlock $pidf.tmp && mv $pidf.tmp $pidf \
   || orch_die "orch-worker-exec: cannot write $pidf"
 trap 'rm -f -- "${pidf:?}" "${kids:?}" "${stopf:?}"' EXIT
 # spawn <cmd...>: (in a subshell) note the pid, then become the command
@@ -102,6 +102,7 @@ orch_log $run "$W: account $who"
   elif .type == "result" then "■ \(.subtype) · \(.num_turns) turns · \(.duration_ms/1000|floor)s · $\(.total_cost_usd)"
   else empty end' )
 code=$pipestatus[1]
+: > $kids   # empty = the pipeline is over: orch-stop leaves our helpers alone while we write the result (builtin only)
 stopped=""
 [[ -e $stopf ]] && stopped=1
 

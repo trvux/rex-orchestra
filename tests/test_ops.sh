@@ -128,4 +128,43 @@ assert_eq $'STOPPED\tD\nSTOPPED\tE' "$out" "--all: both stopped"
 wait $d $e 2>/dev/null
 assert_eq "1 1" "$(finished_lines D) $(finished_lines E)" "--all: one finished line each"
 
+# --- the ps path, with a stub that behaves like macOS ps: lstart is padded with spaces and depends on TZ and locale
+mkdir $tmp/psbin
+print -r -- '#!/bin/sh
+case "$*" in
+  *lstart*) printf "Thu Dec 10 10:00:00 2026 %s %s    \n" "$TZ" "$LC_ALL" ;;
+  *ppid*) cat "$FAKE_PS_TREE" 2>/dev/null ;;
+esac' > $tmp/psbin/ps
+chmod +x $tmp/psbin/ps
+: > $run/workers.tsv; add_worker F
+PATH=$tmp/psbin:$PATH TZ=Asia/Tokyo LC_ALL=C FAKE_PLAN=$tmp/plain $BIN/orch-worker-exec $run F -- do it >/dev/null 2>&1 &
+f=$!
+wait_for $run/F.1.jsonl '"assistant"' 15
+assert_contains "$(sed -n 2p $run/F.pid)" "Thu Dec 10" "ps: start time recorded"
+out=$(PATH=$tmp/psbin:$PATH TZ=America/Lima LC_ALL=en_US.UTF-8 $BIN/orch-status $run)
+assert_contains "$(print -r -- $out | grep '^F ' | tr -s ' ')" "running" "ps: running, seen from another TZ and locale"
+# a process only the process table knows about (a grandchild of the wrapper) is stopped too
+sleep 30 &
+grandchild=$!
+print -r -- "$grandchild $f" > $tmp/pstree
+out=$(PATH=$tmp/psbin:$PATH TZ=America/Lima FAKE_PS_TREE=$tmp/pstree ORCH_STOP_GRACE=5 $BIN/orch-stop $run F)
+assert_eq $'STOPPED\tF' "$out" "ps: stopped"
+wait $f 2>/dev/null
+wait $grandchild 2>/dev/null
+kill -0 $grandchild 2>/dev/null; assert_eq 1 $? "ps: descendant from the process table killed"
+assert_eq 1 "$(finished_lines F)" "ps: exactly one finished line"
+
+# a start time that does not match means the pid belongs to someone else
+: > $run/workers.tsv; add_worker G
+PATH=$tmp/psbin:$PATH FAKE_PLAN=$tmp/plain $BIN/orch-worker-exec $run G -- do it >/dev/null 2>&1 &
+g=$!
+wait_for $run/G.1.jsonl '"assistant"' 15
+good=$(<$run/G.pid)
+print -r -- "$g"$'\nMon Jan 1 00:00:00 2001' > $run/G.pid   # rewritten in place: the lock stays
+PATH=$tmp/psbin:$PATH $BIN/orch-stop --alive $run G; assert_eq 1 $? "ps: other start time is not alive"
+print -r -- $good > $run/G.pid
+PATH=$tmp/psbin:$PATH $BIN/orch-stop --alive $run G; assert_eq 0 $? "ps: same start time is alive"
+PATH=$tmp/psbin:$PATH ORCH_STOP_GRACE=5 $BIN/orch-stop $run G >/dev/null
+wait $g 2>/dev/null
+
 finish

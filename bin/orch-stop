@@ -7,9 +7,15 @@
 # ORCH_STOP_GRACE: seconds between TERM and KILL (default 10).
 # orch-stop --alive <run> <W>   (internal, used by orch-status; read-only) exit 0 alive, 1 pid file of a dead
 #                               process, 2 no pid file.
+# orch-stop --start-time <pid>  (internal, used by orch-worker-exec) start time of pid, empty if ps cannot tell.
 source ${0:A:h}/_orch-common
 zmodload zsh/system || orch_die "orch-stop: cannot load zsh/system"
 usage="usage: orch-stop <run> <W>|--all"
+
+# start_time <pid>: the one form that is both stored and compared. ps pads lstart with spaces and formats it by
+# locale and TZ (which may differ between the worker's pane and the caller), so pin those and squeeze the blanks.
+start_time() { LC_ALL=C TZ=UTC0 ps -o lstart= -p $1 2>/dev/null | awk '{$1=$1; print}'; }
+if [[ $1 == --start-time ]]; then start_time $2; exit 0; fi
 
 # alive <W>: the process that wrote <W>.pid is still the one running. It holds a lock on the file until it dies,
 # so a reused pid never counts; the start time is compared too when ps can tell it.
@@ -19,7 +25,7 @@ alive() {
   { read -r pid; read -r start } < $f
   [[ $pid == <2-> ]] || return 1
   ( zsystem flock -r -t 0 $f ) 2>/dev/null && return 1   # lock is free: the owner is gone
-  now=$(ps -o lstart= -p $pid 2>/dev/null)
+  now=$(start_time $pid)
   [[ -z $start || -z $now || $start == $now ]] || return 1
   return 0
 }
@@ -51,7 +57,7 @@ record_stopped() {
 
 stop_one() {
   local W=$1 ev pid p i=0 grace=${ORCH_STOP_GRACE:-10} state
-  local -a targets
+  local -a targets found
   ev=$(last_event $W)
   alive $W; state=$?
   if [[ ${ev%% *} != started ]] && (( state != 0 )); then print -r -- "NOT-RUNNING"$'\t'"$W"; return 0; fi
@@ -70,10 +76,14 @@ stop_one() {
   # Kill what runs under the wrapper, not the wrapper: it then writes the result and the event itself.
   # Looked up again each round (a child may just be starting); TERM first, KILL after the grace period.
   while alive $W && (( i < grace * 10 )); do
-    for p in $(descendants $pid) $(cat $run/$W.pids 2>/dev/null); do
-      (( ${targets[(Ie)$p]} )) && continue
-      targets+=($p); kill -TERM $p 2>/dev/null
-    done
+    found=($(descendants $pid) $(cat $run/$W.pids 2>/dev/null))
+    # only while the pipeline runs (checked after the lookup): later children are the wrapper writing the result
+    if [[ -s $run/$W.pids ]]; then
+      for p in $found; do
+        (( ${targets[(Ie)$p]} )) && continue
+        targets+=($p); kill -TERM $p 2>/dev/null
+      done
+    fi
     sleep 0.1; (( i++ ))
   done
   if alive $W; then
