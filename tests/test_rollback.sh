@@ -131,4 +131,33 @@ fake_gh MERGED $oid
 git -C $project remote set-url origin $tmp/nowhere.git
 orch-rollback $srun --shipped >/dev/null 2>&1; assert_eq 1 $? "failing fetch: error"
 git -C $project rev-parse --verify -q revert/s >/dev/null; assert_eq 1 $? "failing fetch: no branch made"
+# orch-status after a rollback: A is shown as rolled back, not as waiting for verify
+repo=$(mk_repo); base=$(git -C $repo rev-parse HEAD)
+run=$tmp/run-status; mkdir -p $run; main=$run/wt-main
+print -r -- "PROJECT=$repo"$'\n'"SLUG=t"$'\n'"BRANCH=orch/t/main"$'\n'"BASE=$base" > $run/run.env
+git -C $repo worktree add -q -b orch/t/main $main $base
+: > $run/workers.tsv; : > $run/events.tsv
+for W in A B; do
+  git -C $repo worktree add -q -b orch/t/$W $run/wt-$W orch/t/main
+  print $W > $run/wt-$W/$W.txt; git -C $run/wt-$W add . && git -C $run/wt-$W commit -qm $W
+  print -r -- "$W"$'\t-\tr\tm\te\tp\t1\t1\t'"$run/wt-$W"$'\t'"$run/wt-$W"$'\t1' >> $run/workers.tsv
+  print -r -- "$W"$'\tstarted\t1\n'"$W"$'\tfinished\t1\tsuccess' >> $run/events.tsv
+  print -r -- "CHECK: true" > $run/brief-$W.md
+  print $W >> $run/verified.txt
+  orch-merge $run $W >/dev/null
+done
+row() { orch-status $run | grep "^$1 " | tr -s ' '; }
+next_line() { orch-status $run | grep '^next:'; }
+orch-rollback $run A >/dev/null
+assert_contains "$(row A)" "rolled back" "status: A rolled back"
+assert_eq "next: write $run/review.md, then orch-review $run" "$(next_line)" "status: moves on past A"
+# resumed, no new commit yet: the new turn is judged like any other
+cp $run/events.tsv $tmp/events.keep
+print -r -- $'A\tstarted\t2\nA\tfinished\t2\tlimit' >> $run/events.tsv
+assert_contains "$(next_line)" "A is out of quota" "status: resumed A is not hidden"
+cp $tmp/events.keep $run/events.tsv
+print more > $run/wt-A/more.txt; git -C $run/wt-A add . && git -C $run/wt-A commit -qm more
+assert_contains "$(row A)" "finished success" "status: new commits make A a normal worker"
+assert_eq "next: orch-verify $run A" "$(next_line)" "status: verify A again"
+
 finish
