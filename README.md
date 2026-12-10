@@ -10,6 +10,7 @@ Only Rex + Claude Code are supported.
 - Rex
 - [Claude Code](https://claude.com/claude-code) (`claude`)
 - `jq`, `git`
+- `timeout` (if your macOS lacks it: `brew install coreutils` and add its `gnubin` to `PATH`)
 - `gh`, logged in, for opening PRs
 - Go 1.24+, to build the map viewer (`orchmap/`)
 
