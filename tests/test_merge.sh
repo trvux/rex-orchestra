@@ -111,10 +111,10 @@ unset ORCH_TEST_NOGATE
 start G "print g > G.txt && git add . && $C g" "test -f G.txt"
 out=$(orch-merge $run G); code=$?
 assert_eq 6 $code "unverified exit 6"
-assert_eq $'REFUSED\tG\tchưa verify đạt' "$out" "unverified line"
+assert_eq $'REFUSED\tG\tnot verified yet' "$out" "unverified line"
 print G > $run/verified.txt
 git -C $run/wt-main merge -q --ff-only orch/$(orch_env_get $run SLUG)/G 2>/dev/null || git -C $run/wt-main -c user.name=t -c user.email=t@t merge -q -m pre orch/$(orch_env_get $run SLUG)/G
 out=$(orch-merge $run G); code=$?
 assert_eq 6 $code "no new commits exit 6"
-assert_eq $'REFUSED\tG\tkhông có commit mới' "$out" "no-commit line"
+assert_eq $'REFUSED\tG\tno new commit' "$out" "no-commit line"
 finish

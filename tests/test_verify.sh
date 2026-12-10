@@ -59,7 +59,7 @@ assert_contains "$out" $'commit\tskip' "reader commit skip"
 printf 'OWNS: bin/\n' > $run/brief-N.md
 FAKE_PLAN=$tmp/plan-good orch-worker-start $run N nocheck 1 1 0 1 >/dev/null
 wait_for $run/events.tsv $'^N\tfinished' 15
-out=$(orch-verify $run N); assert_contains "$out" $'check\tFAIL\tbrief thiếu CHECK' "missing CHECK"
+out=$(orch-verify $run N); assert_contains "$out" $'check\tFAIL\tbrief has no CHECK' "missing CHECK"
 
 assert_eq 1 $(grep -cxF $W_of[good] $run/verified.txt) "good listed once in verified.txt"
 assert_eq 0 $(grep -cxF $W_of[trailer] $run/verified.txt) "failed worker not in verified.txt"

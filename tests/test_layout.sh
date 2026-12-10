@@ -12,7 +12,7 @@ blocks=$(rex block ls -s $sid --json)
 assert_eq 1 "$(print -r -- $blocks | jq '[.blocks[] | select(.label=="map-usm")] | length')" "one map-usm"
 assert_eq 1 "$(print -r -- $blocks | jq '[.blocks[] | select(.label=="map-mech")] | length')" "one map-mech"
 usm=$(print -r -- $blocks | jq -r '.blocks[] | select(.label=="map-usm") | .block_id')
-assert_contains "$(rex capture -s $sid -b $usm 2>/dev/null)" "Chưa có việc nào đang chạy." "usm pane renders placeholder"
+assert_contains "$(rex capture -s $sid -b $usm 2>/dev/null)" "No jobs running." "usm pane renders placeholder"
 # two sessions, each with its own run: each map pane follows its own session's run
 source $BIN/_orch-common
 repo=$(mk_repo)

@@ -34,7 +34,7 @@ elif (( ! $#allow )); then
   fixes=$(awk -F'\t' -v w=$W '$1==w && $2=="fix"' $run/resumes.tsv | wc -l)
   if (( fixes >= 2 )); then
     print -r -- "LIMIT"$'\t'"$W"
-    orch_log $run "worker $W: hết 2 lần sửa, cần người dùng"
+    orch_log $run "worker $W: used both fix attempts, needs the user"
     exit 3
   fi
   kind=fix

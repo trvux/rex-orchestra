@@ -13,24 +13,24 @@ run=${1:A}
 project=$(orch_env_get $run PROJECT) branch=$(orch_env_get $run BRANCH)
 
 if [[ $2 == --collect ]]; then
-  none() { print -u2 -r -- "orch-review: $*"; orch_log $run "review: không có phán quyết ($*)"; exit 2; }
+  none() { print -u2 -r -- "orch-review: $*"; orch_log $run "review: no verdict ($*)"; exit 2; }
   rm -f "${run:?}/verdict"
   # newest reviewer = last workers.tsv row that orch-review made (it has <W>.sha)
   W=
   for w in ${(f)"$(awk -F'\t' '$3=="reviewer"{print $1}' $run/workers.tsv)"}; do [[ -f $run/$w.sha ]] && W=$w; done
-  [[ -n $W ]] || none "chưa mở reviewer nào"
+  [[ -n $W ]] || none "no reviewer has been started"
   sha=$(<$run/$W.sha) wt=$(orch_worker_field $run $W 9)
-  [[ $(awk -F'\t' -v w=$W '$1==w{e=$2} END{print e}' $run/events.tsv) == finished ]] || none "$W chưa chạy xong"
-  [[ $(awk -F'\t' -v w=$W '$1==w{s=$5" "$6} END{print s}' $run/metrics.tsv) == "success 0" ]] || none "$W dừng vì lỗi, xem result-$W.md"
-  head=$(git -C $wt rev-parse HEAD 2>/dev/null) || none "không đọc được worktree của $W"
-  [[ $head == $sha ]] || none "$W đã commit hoặc đổi HEAD trong worktree"
-  dirty=$(git -C $wt status --porcelain --untracked-files=no) || none "không đọc được worktree của $W"
-  [[ -z $dirty ]] || none "$W đã sửa file được git theo dõi: ${${(f)dirty}[1]}"
+  [[ $(awk -F'\t' -v w=$W '$1==w{e=$2} END{print e}' $run/events.tsv) == finished ]] || none "$W has not finished"
+  [[ $(awk -F'\t' -v w=$W '$1==w{s=$5" "$6} END{print s}' $run/metrics.tsv) == "success 0" ]] || none "$W stopped with an error, see result-$W.md"
+  head=$(git -C $wt rev-parse HEAD 2>/dev/null) || none "cannot read the worktree of $W"
+  [[ $head == $sha ]] || none "$W committed or moved HEAD in its worktree"
+  dirty=$(git -C $wt status --porcelain --untracked-files=no) || none "cannot read the worktree of $W"
+  [[ -z $dirty ]] || none "$W edited a git-tracked file:  ${${(f)dirty}[1]}"
   lines=$(grep -E '^VERDICT: (PASS|FAIL)[[:space:]]*$' $run/result-$W.md 2>/dev/null)
-  [[ -n $lines ]] || none "result-$W.md không có dòng VERDICT"
+  [[ -n $lines ]] || none "result-$W.md has no VERDICT line"
   [[ $lines == *FAIL* ]] && v=FAIL || v=PASS   # contradicting lines: FAIL wins
-  print -r -- "$v"$'\t'"$sha" > $run/verdict.tmp && mv $run/verdict.tmp $run/verdict || none "không ghi được verdict"
-  orch_log $run "review $W: $v tại ${sha[1,7]}"
+  print -r -- "$v"$'\t'"$sha" > $run/verdict.tmp && mv $run/verdict.tmp $run/verdict || none "cannot write the verdict"
+  orch_log $run "review $W: $v at ${sha[1,7]}"
   cat $run/verdict
   [[ $v == PASS ]]; exit
 fi
@@ -42,21 +42,21 @@ n=1
 while [[ -e $run/brief-R$n.md || -e $run/wt-R$n ]] || awk -F'\t' -v w=R$n '$1==w{f=1} END{exit !f}' $run/workers.tsv; do (( n++ )); done
 W=R$n
 {
-  print -r -- "# Brief $W — người kiểm độc lập
-Mày không viết bản này và không biết nó được làm thế nào. Việc của mày: quyết định nó có dùng được đúng như người dùng yêu cầu không.
-- Commit cần kiểm: $sha (thư mục hiện tại đang ở đúng commit này). Xem thay đổi: git diff $base $sha
-- Mặc định nghi ngờ: coi như nó hỏng cho tới khi tự mày thấy bằng chứng nó chạy. Không tin mô tả, commit message hay test có sẵn.
-- Chạy thử như người dùng thật, cả đường chính lẫn trường hợp lỗi.
-- Không kiểm được (thiếu công cụ, bị chặn, đề không rõ) nghĩa là FAIL.
-- Được tạo file tạm trong thư mục hiện tại. Cấm sửa file được git theo dõi, cấm commit, cấm push: làm vậy thì kết quả bị huỷ.
+  print -r -- "# Brief $W — independent reviewer
+You did not write this and do not know how it was made. Your job: decide whether it works the way the user asked for.
+- Commit to review: $sha (the current directory is checked out at this commit). See the changes: git diff $base $sha
+- Be skeptical by default: treat it as broken until you see for yourself evidence that it works. Do not trust descriptions, commit messages or existing tests.
+- Try it as a real user would, both the main path and the error cases.
+- If you cannot verify it (missing tools, blocked, unclear task), that means FAIL.
+- You may create temporary files in the current directory. Do not edit git-tracked files, do not commit, do not push: doing so voids your result.
 
-## Kết quả (tin nhắn cuối, đúng khuôn; dòng VERDICT chỉ ghi một trong PASS hoặc FAIL)
+## Result (final message, exactly in this format; the VERDICT line holds only PASS or FAIL)
 STATUS: done
-VERDICT: <PASS hoặc FAIL>
-SUMMARY: ≤3 dòng
-EVIDENCE: mỗi tiêu chí 1 dòng: lệnh đã chạy -> thấy gì
+VERDICT: <PASS or FAIL>
+SUMMARY: ≤3 lines
+EVIDENCE: one line per criterion: command run -> what you saw
 
-## Đề kiểm (yêu cầu gốc, cách chạy thử, tiêu chí đạt)
+## Review task (original request, how to try it, pass criteria)
 "
   cat $run/review.md
 } > $run/brief-$W.md

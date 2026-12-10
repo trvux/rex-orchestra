@@ -19,19 +19,19 @@ state() { rec | cut -d'|' -f1; }
 msg() { rec | cut -d'|' -f3; }
 
 # working, then done with SUMMARY as msg
-start ok 'FAKE_SLEEP=3; FAKE_RESULT=$'"'"'STATUS: done\nSUMMARY: da xong viec A\nCOMMIT: x'"'"
+start ok 'FAKE_SLEEP=3; FAKE_RESULT=$'"'"'STATUS: done\nSUMMARY: finished task A\nCOMMIT: x'"'"
 assert_soon working "ok: working" state
-assert_contains "$(rec)" "orch|A: read (lần 1)" "working msg"
+assert_contains "$(rec)" "orch|A: read (run 1)" "working msg"
 assert_soon done "ok: done" state
-assert_contains "$(msg)" "da xong viec A" "done msg = SUMMARY"
+assert_contains "$(msg)" "finished task A" "done msg = SUMMARY"
 assert_contains "$(cat $run/events.tsv)" $'A\tfinished\t1\tsuccess' "events.tsv intact"
 [[ -s $run/result-A.md && -s $run/metrics.tsv ]]; assert_eq 0 $? "result+metrics intact"
 
-# permission denial -> blocked, msg mentions quyền
+# permission denial -> blocked, msg mentions permission
 start den 'FAKE_SLEEP=2; FAKE_DENIALS='"'"'[{"tool_name":"Bash","tool_input":{"command":"rm -rf x"}}]'"'"
 assert_soon working "den: working" state
 assert_soon blocked "den: blocked" state
-assert_contains "$(msg)" "quyền" "den: msg says quyền"
+assert_contains "$(msg)" "permission" "den: msg says permission"
 assert_contains "$(msg)" "Bash" "den: msg names the tool"
 [[ "$(msg)" != *"rm -rf"* ]]; assert_eq 0 $? "den: msg does not leak the command"
 

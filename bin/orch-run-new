@@ -27,7 +27,7 @@ mkdir -p $run || exit 1
 base=$(git -C $project rev-parse HEAD)
 git -C $project worktree add -q -b $branch $run/wt-main $base || { rm -rf $run; orch_die "orch-run-new: worktree add failed"; }
 
-print -r -- "# $slug"$'\n'"--- lát 1"$'\n\n'"## @cơ chế" > $run/map.md
+print -r -- "# $slug"$'\n'"--- slice 1"$'\n\n'"## @mechanism" > $run/map.md
 : > $run/log.md; : > $run/workers.tsv; : > $run/events.tsv
 print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost_usd\tinput_tokens\toutput_tokens\tcache_read\tcache_create\tsession_id\taccount' > $run/metrics.tsv
 
@@ -40,5 +40,5 @@ print -r -- $'W\trun\tmodel\teffort\tsubtype\texit\tnum_turns\tduration_ms\tcost
   print -r -- "BASE=$base"
 } > $run/run.env
 print -r -- $run > $root/CURRENT.${REX_BLOCK#block:}   # pointer per orchestrator block (survives a drag to another session)
-orch_log $run "tạo lần chạy $slug cho ${project:t} (base ${base[1,7]})"
+orch_log $run "created run $slug for ${project:t} (base ${base[1,7]})"
 print -r -- $run

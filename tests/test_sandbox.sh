@@ -29,7 +29,7 @@ assert_eq "${run:A}/A.settings.json" "$(print -r -- $args | tr '\t' '\n' | grep 
 before=${args%%--settings*}; after=${args#*--settings}
 assert_not_contains "$before" "--allowedTools" "--settings before --allowedTools"
 assert_contains "$after" "--allowedTools" "--allowedTools after --settings"
-assert_contains "$(cat $run/log.md)" "sandbox bật" "log says sandbox on"
+assert_contains "$(cat $run/log.md)" "sandbox on" "log says sandbox on"
 
 ORCH_ALLOW_DOMAINS="  github.com   *.npmjs.org " run_exec >/dev/null
 assert_eq '["github.com","*.npmjs.org"]' "$(jq -c '.sandbox.network.allowedDomains' $f)" "ORCH_ALLOW_DOMAINS split on spaces"
@@ -38,7 +38,7 @@ rm -f $run/A.settings.json $run/log.md
 args=$(ORCH_NO_SANDBOX=1 run_exec --allow Read)
 assert_not_contains "$args" "--settings" "ORCH_NO_SANDBOX: no --settings"
 [[ ! -e $run/A.settings.json ]]; assert_eq 0 $? "ORCH_NO_SANDBOX: no settings file"
-assert_contains "$(cat $run/log.md)" "sandbox tắt" "log says sandbox off"
+assert_contains "$(cat $run/log.md)" "sandbox off" "log says sandbox off"
 
 [[ -n $ORCH_TEST_NO_REX ]] && { print "  SKIP needs Rex: sandbox settings through orch-worker-start/resume"; finish; exit; }
 
