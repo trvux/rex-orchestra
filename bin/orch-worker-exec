@@ -118,7 +118,7 @@ if [[ -n $res ]]; then
 else
   if [[ -n $limit ]]; then
     subtype=limit
-    print -r -- "$limit_head"$'\n'"xem $W.$n.err" > $run/result-$W.md
+    print -r -- "$limit_head"$'\n'"see $W.$n.err" > $run/result-$W.md
   else
     subtype=no_result
     print -r -- $'STATUS: failed\nSUMMARY: no result line (claude died midway?), see '"$W.$n.err" > $run/result-$W.md
